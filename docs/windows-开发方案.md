@@ -451,6 +451,8 @@ mac 版靠 Cocoa 的 `HideOnClose` + `applicationShouldHandleReopen_hasVisibleWi
 退出        prepareShutdown 握手（下一节），成功才真正退出
 ```
 
+托盘图标目前复用 `assets/momo-uta-logo.png`；若 32×32 下视觉过密，再单独制作小尺寸图标。
+
 > 托盘线程与 pywebview 主循环的交互规则：**永远不要**在托盘回调里直接碰 window；统一走队列（mac 版 `hotkey_q` 已经证明了这条路可靠）。
 
 ### 5.6 退出握手（原样复用）
@@ -716,7 +718,8 @@ dist\win64\full\momo-uta-full\
 
 ```powershell
 param([ValidateSet('thin','full')] $Variant = 'thin')
-# 1 依赖：python -m venv .venv; pip install -e . pyinstaller
+# 1 依赖：python -m venv .venv; pip install -e ".[windows]" pyinstaller
+#    （开发/测试可额外安装 -e ".[dev]"）
 #    full 额外：pip install torch==<x>+cpu torchaudio==<x>+cpu demucs==4.1.0
 #              --index-url https://download.pytorch.org/whl/cpu
 # 2 编译 helper：cmake --build native/momo-audio-win（输出 momo-audio.exe）
@@ -963,10 +966,6 @@ LRC 编辑
 
 ```text
 · full 的 PyInstaller+torch 探针结果 → 若不可行，按 8.3 的兜底口径调整
-
-· 托盘图标用哪张图（现有 assets 只有 logo png，可能需要一张 32×32 提纯版）
-
-
 ```
 
 ---

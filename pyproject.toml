@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 vocals = ["demucs>=4.1"]
+windows = ["pystray>=0.19", "Pillow>=10"]
 dev = ["pyflakes>=3.2"]
 
 

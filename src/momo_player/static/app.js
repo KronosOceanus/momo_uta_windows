@@ -57,10 +57,13 @@ const libraryView = createLibraryView({
   done: ui.done, flash: ui.flash,
   playingUid: () => player.playingUid(), viewedUid: () => lyrics.song()?.uid,
   loadSong: (ref, autoplay) => viewWorkflows.switchViewedSong(ref, autoplay, undefined, {explicitView:true}),
-  pickImportPaths: () => {
+  pickImportPaths: kind => {
     const desktop = desktopApi();
+    if (kind === 'folder' && desktop?.pick_folder) return Promise.resolve(desktop.pick_folder());
+    if (kind === 'files' && desktop?.pick_files) return Promise.resolve(desktop.pick_files());
     return desktop?.pick_any ? Promise.resolve(desktop.pick_any()) : undefined;
   },
+  separateImportPickers: () => !!desktopApi()?.pick_folder,
 });
 const vocals = createVocals({
   autoStart: config.vocals?.auto_start,

@@ -76,7 +76,7 @@ function fakeLibraryDom() {
       for (const section of html.split('<div class="pl" data-id="').slice(1)) {
         const id = section.slice(0, section.indexOf('"'));
         const playlist = Object.assign(element(), {className: 'pl', dataset: {id}});
-        playlist.appendChild(Object.assign(element(), {className: 'plh'}));
+        playlist.appendChild(Object.assign(element(), {className: 'plh', dataset: {id}}));
         const rowStarts = [...section.matchAll(/<div class="it(?: picked)?"[^>]*>/g)].map(match => match.index);
         for (const [index, start] of rowStarts.entries()) {
           const rowHtml = section.slice(start, rowStarts[index + 1] ?? section.length);
@@ -101,7 +101,7 @@ function playlists(sourceItems, targetItems = []) {
   return [{id: 'a', name: 'A', items: sourceItems}, {id: 'b', name: 'B', items: targetItems}];
 }
 
-async function setup(lists, {viewed = null, playing = null, query = ''} = {}) {
+async function setup(lists, {viewed = null, playing = null, query = '', separateImportPickers = false} = {}) {
   const dom = fakeLibraryDom();
   const context = vm.createContext({
     document: dom.document, window: {...events(), innerWidth: 1024, innerHeight: 768},
@@ -130,6 +130,8 @@ async function setup(lists, {viewed = null, playing = null, query = ''} = {}) {
     done: message => messages.push(message),
     viewedUid: () => viewed,
     playingUid: () => playing,
+    separateImportPickers: () => separateImportPickers,
+    pickImportPaths: async () => [],
   });
   const clicksBeforeMount = dom.list.listenerCount('click');
   view.mount();
@@ -179,6 +181,15 @@ test('the library view only registers listeners when mounted, at most once', asy
   assert.equal(p.clicksBeforeMount, 0);
   assert.equal(p.list.listenerCount('click'), 1);
   assert.equal(p.search.listenerCount('input'), 1);
+});
+
+test('Windows playlist menu separates file and folder imports', async () => {
+  const p = await setup(playlists([song('u1')]), {separateImportPickers: true});
+  p.list.emit('contextmenu', p.header('a'));
+  const menu = p.document.getElementById('ctxmenu');
+  assert.deepEqual(menu.children.slice(0, 4).map(child => child.textContent), [
+    '导入文件…', '导入文件夹…', '导入文件+LRC…', '导入文件夹+LRC…',
+  ]);
 });
 
 test('the move submenu offers other playlists', async () => {

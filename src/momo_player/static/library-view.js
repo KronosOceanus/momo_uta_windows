@@ -4,7 +4,7 @@ export function createLibraryView({
   isSelected, setAnchor, ensureSelected, toggleSelected, selectRange, clearSelection,
   removeSelected, updatePlaylist, applyLists, refresh,
   esc, prompt, confirm, busy, done, flash,
-  playingUid, viewedUid, loadSong, pickImportPaths,
+  playingUid, viewedUid, loadSong, pickImportPaths, separateImportPickers = () => false,
 }) {
 let drag = null;
 let controls;
@@ -157,8 +157,15 @@ function openPlMenu(x, y, g){
     b.onclick=ev=>{ ev.stopPropagation(); closeCtx(); fn(); };
     box.appendChild(b);
   };
-  mk('导入音乐…', ()=>doImport(g.id, false));
-  mk('导入音乐+LRC…', ()=>doImport(g.id, true));
+  if(separateImportPickers()){
+    mk('导入文件…', ()=>doImport(g.id, false, 'files'));
+    mk('导入文件夹…', ()=>doImport(g.id, false, 'folder'));
+    mk('导入文件+LRC…', ()=>doImport(g.id, true, 'files'));
+    mk('导入文件夹+LRC…', ()=>doImport(g.id, true, 'folder'));
+  }else{
+    mk('导入音乐…', ()=>doImport(g.id, false, 'any'));
+    mk('导入音乐+LRC…', ()=>doImport(g.id, true, 'any'));
+  }
   if(!g.locked) mk('重命名…', async ()=>{
     const name=await prompt('新的歌单名', g.name);
     if(!name || name===g.name) return;
@@ -341,12 +348,12 @@ function openSongMenu(x, y, lid, uids, returnEl=null){
 }
 
 // 导入：选完直接导入，只弹一条消息
-async function doImport(listId, withLrc){
+async function doImport(listId, withLrc, pickerKind='any'){
   let paths=[];
   // A picker promise may resolve without paths when the user cancels.
-  const picking = pickImportPaths();
+  const picking = pickImportPaths(pickerKind);
   if(picking !== undefined){
-    paths = await picking || [];        // 一个对话框，文件/文件夹都行
+    paths = await picking || [];
   }else{
     paths = ((await prompt('路径（多个用 ; 分隔）'))||'').split(';').map(x=>x.trim()).filter(Boolean);
   }

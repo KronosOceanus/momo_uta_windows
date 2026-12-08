@@ -120,12 +120,21 @@ def _acquire_instance_lock(path: str | Path | None = None):
 
 
 def _already_running() -> None:
-    """短暂提示已运行实例。"""
+    """短暂提示已运行实例，并在 Windows 尽力唤醒已有窗口。"""
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.user32.MessageBoxW(
-                None, "桃歌已经在运行。", "桃歌", 0x40 | 0x1000)
+            user32 = ctypes.WinDLL("user32", use_last_error=True)
+            user32.FindWindowW.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p)
+            user32.FindWindowW.restype = ctypes.c_void_p
+            user32.ShowWindow.argtypes = (ctypes.c_void_p, ctypes.c_int)
+            user32.SetForegroundWindow.argtypes = (ctypes.c_void_p,)
+            hwnd = user32.FindWindowW(None, f"桃歌 v{__version__}")
+            if hwnd:
+                user32.ShowWindow(hwnd, 9)
+                user32.SetForegroundWindow(hwnd)
+                return
+            user32.MessageBoxW(None, "桃歌已经在运行。", "桃歌", 0x40 | 0x1000)
         except Exception:
             pass
         return
@@ -149,6 +158,20 @@ def _already_running() -> None:
             pass
 
 
+def _set_windows_app_id() -> bool:
+    """Set a stable taskbar grouping identity before the first window exists."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        shell32.SetCurrentProcessExplicitAppUserModelID.argtypes = (ctypes.c_wchar_p,)
+        shell32.SetCurrentProcessExplicitAppUserModelID.restype = ctypes.c_long
+        return shell32.SetCurrentProcessExplicitAppUserModelID("local.momo.uta") == 0
+    except Exception:
+        return False
+
+
 def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
     from momo_player.core import diag
     # 先抢单实例锁，避免第二个实例写日志/轮转第一个实例的日志。
@@ -156,6 +179,8 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
     if instance_lock is None:
         _already_running()
         return
+    if sys.platform == "win32" and not _set_windows_app_id():
+        diag.log("app", "SetCurrentProcessExplicitAppUserModelID failed")
     try:
         log_path = logsetup.setup()
     except Exception as e:
@@ -198,13 +223,20 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
                 import subprocess
                 from momo_yomi.paths import DATA
                 DATA.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["open", str(DATA)], check=False)
+                if sys.platform == "win32":
+                    subprocess.Popen(["explorer.exe", str(DATA)])
+                elif sys.platform == "darwin":
+                    subprocess.run(["open", str(DATA)], check=False)
+                else:
+                    subprocess.Popen(["xdg-open", str(DATA)])
                 return {"ok": True, "path": str(DATA)}
             except Exception as e:
                 return {"ok": False, "error": str(e)}
 
         def pick_any(self):
-            """一个对话框，文件和文件夹都能选（NSOpenPanel 两个开关都打开）。"""
+            """兼容旧前端入口；Windows 上退化为多选文件。"""
+            if sys.platform == "win32":
+                return self.pick_files()
             try:
                 from AppKit import NSOpenPanel
                 from PyObjCTools import AppHelper
@@ -242,7 +274,13 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
                         or not parsed.path.startswith("/KronosOceanus/momo_uta/releases/")):
                     return {"ok": False, "error": "不允许的链接"}
                 import subprocess
-                subprocess.run(["open", parsed.geturl()], check=False)
+                if sys.platform == "win32":
+                    import os
+                    os.startfile(parsed.geturl())
+                elif sys.platform == "darwin":
+                    subprocess.run(["open", parsed.geturl()], check=False)
+                else:
+                    subprocess.run(["xdg-open", parsed.geturl()], check=False)
                 return {"ok": True}
             except Exception as e:
                 return {"ok": False, "error": str(e)}
@@ -279,9 +317,18 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
                 return {}
 
         def pick_files(self):
+            if sys.platform == "win32":
+                from momo_uta_app.platform_win.dialogs import pick_files
+                return pick_files(webview.windows[0])
             return webview.windows[0].create_file_dialog(
                 FileDialog.OPEN, allow_multiple=True,
                 file_types=("音频 (*.mp3;*.flac;*.wav;*.m4a)", "歌词 (*.lrc)"))
+
+        def pick_folder(self):
+            if sys.platform == "win32":
+                from momo_uta_app.platform_win.dialogs import pick_folder
+                return pick_folder(webview.windows[0])
+            return []
 
     window_ref: dict = {"window": None}
 
@@ -334,39 +381,61 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
         from momo_uta_app import demo as DEMO
         DEMO.install(window, auto=demo_auto)
 
-    hotkey_q: "queue.Queue[str]" = queue.Queue()
+    hotkey_q: "queue.Queue[str]" = queue.Queue(maxsize=32)
+    control_q: "queue.Queue[str]" = queue.Queue()
+    window_actions = {}
+    webview_ready = threading.Event()
     hotkey_js = {name: momo_app_call(method) for name, method in
                  (("prev", "mediaPrev"), ("next", "mediaNext"), ("toggle", "mediaToggle"))}
 
-    def hotkey_worker():
+    def media_worker():
         while True:
             name = hotkey_q.get()
-            js = hotkey_js.get(name)
-            if js:
-                try:
-                    window.evaluate_js(js)
-                except Exception:
-                    pass
+            if name not in hotkey_js or not webview_ready.wait(30):
+                continue
+            try:
+                window.evaluate_js(hotkey_js[name])
+            except Exception:
+                pass
 
-    threading.Thread(target=hotkey_worker, daemon=True, name="hotkeys").start()
+    def control_worker():
+        while True:
+            name = control_q.get()
+            action = window_actions.get(name)
+            if action:
+                try:
+                    threading.Thread(target=action, daemon=True,
+                                     name=f"window-{name}").start()
+                except Exception as exc:
+                    diag.log("app", f"window command {name} failed: {exc}")
+
+    threading.Thread(target=media_worker, daemon=True, name="media-commands").start()
+    threading.Thread(target=control_worker, daemon=True, name="window-controls").start()
 
     def on_hotkey(name):
-        # Carbon 回调在主线程；evaluate_js 不能在主线程等自己。排队给单个 worker。
-        hotkey_q.put(name)
+        try:
+            hotkey_q.put_nowait(name)
+        except queue.Full:
+            diag.log("hotkeys", "media command queue full; dropping hotkey")
 
     GLOBAL_KEYS = None
     try:
-        from momo_uta_app import hotkeys as GLOBAL_KEYS
+        if sys.platform == "win32":
+            from momo_uta_app.platform_win import hotkeys as GLOBAL_KEYS
+        else:
+            from momo_uta_app import hotkeys as GLOBAL_KEYS
         hk = GLOBAL_KEYS.install(on_hotkey)
         if hk.get("failed"):
-            from momo_player.core import diag
             diag.log("hotkeys", f"registered={hk.get('registered')} failed={hk.get('failed')}")
-    except Exception:
-        pass
+    except Exception as e:
+        diag.log("hotkeys", f"install failed: {e}")
 
     allow_quit = {"value": False}
     quitting = {"value": False}
     quit_failures = {"value": 0}
+    quit_lock = threading.RLock()
+    tray_state = {"tray": None}
+    explicit_quit = {"value": False}
 
     def force_quit():
         allow_quit["value"] = True
@@ -378,9 +447,15 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
         except Exception as e:
             diag.log("app", f"window destruction failed: {e}")
 
-    def quit_failed(message: str) -> None:
-        """保存失败时把隐藏的窗口拉回来；连续失败 3 次才强制退出。"""
-        quit_failures["value"] += 1
+    def quit_failed(message: str, attempt: int) -> None:
+        """保存失败后恢复窗口；忽略已过期的握手回调。"""
+        with quit_lock:
+            if shutdown["attempt"] != attempt:
+                return
+            quit_failures["value"] += 1
+            failures = quit_failures["value"]
+            quitting["value"] = False
+            explicit_quit["value"] = False
         try:
             show_window()
         except Exception:
@@ -389,48 +464,98 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
             window.evaluate_js(momo_app_call("done", message))
         except Exception:
             pass
-        if quit_failures["value"] >= 3:
-            try:
-                window.evaluate_js(momo_app_call("done", "连续保存失败，强制退出"))
-            except Exception:
-                pass
+        if failures >= 3:
             force_quit()
-            return
-        quitting["value"] = False
+
+    def request_quit():
+        with quit_lock:
+            explicit_quit["value"] = True
+        on_closing()
+
+    def _background_flush(target):
+        try:
+            target.evaluate_js(momo_app_call("prepareBackgroundFlush"))
+        except Exception:
+            pass
 
     def on_closing():
-        """Cmd+Q 时先让前端保存；窗口关闭按钮已经在 Cocoa 层改为隐藏。"""
-        if allow_quit["value"]:
-            return True
-        if quitting["value"]:
-            return False
-        quitting["value"] = True
-        with shutdown_lock:
-            attempt = shutdown["attempt"] + 1
-            shutdown.update(attempt=attempt, pending=True, ok=False)
+        """Windows 关闭按钮隐藏窗口；菜单/托盘退出继续走保存握手。"""
+        with quit_lock:
+            if allow_quit["value"]:
+                return True
+            if quitting["value"]:
+                return False
+            should_hide = (sys.platform == "win32" and tray_state["tray"] is not None
+                           and not tray_state["tray"].stopped.is_set()
+                           and not explicit_quit["value"])
+            if not should_hide:
+                quitting["value"] = True
+                with shutdown_lock:
+                    attempt = shutdown["attempt"] + 1
+                    shutdown.update(attempt=attempt, pending=True, ok=False)
+        if should_hide:
+            threading.Thread(target=_background_flush, args=(window,), daemon=True,
+                             name="background-flush").start()
+            try:
+                window.hide()
+                return False
+            except Exception as e:
+                diag.log("app", f"window hide failed; falling back to quit: {e}")
+                with quit_lock:
+                    explicit_quit["value"] = True
+                    quitting["value"] = False
+                return on_closing()
 
         def run():
             ok = _wait_for_shutdown(window, attempt)
-            with shutdown_lock:
-                shutdown["pending"] = False
-                shutdown["ok"] = ok
+            with quit_lock:
+                with shutdown_lock:
+                    if shutdown["attempt"] != attempt:
+                        return
+                    shutdown["pending"] = False
+                    shutdown["ok"] = ok
             if ok is None:
-                # The JS API thread may still be waiting for its return-value
-                # callback. Keep the window alive and let quit be retried.
-                quit_failed("退出握手超时，已取消退出")
+                quit_failed("退出握手超时，已取消退出", attempt)
                 return
             if not ok:
-                quit_failed("保存失败，已取消退出")
+                quit_failed("保存失败，已取消退出", attempt)
                 return
-            quit_failures["value"] = 0
-            # _wait_for_shutdown returns only after pywebview has delivered
-            # shutdown_ready's return value back to this JS Promise.
+            with quit_lock:
+                if shutdown["attempt"] != attempt:
+                    return
+                quit_failures["value"] = 0
             force_quit()
 
         threading.Thread(target=run, daemon=True, name="quit-save").start()
         return False
 
-    window.events.closing += on_closing
+    if sys.platform == "win32":
+        window.events.shown += lambda: webview_ready.set()
+    else:
+        webview_ready.set()
+    window_actions.update({"show": show_window, "quit": request_quit})
+
+    tray = None
+    if sys.platform == "win32":
+        try:
+            from momo_uta_app.platform_win.tray import Tray
+            tray = Tray(
+                BUNDLE / "assets" / "momo-uta-logo.png",
+                show=lambda: control_q.put("show"),
+                toggle=lambda: hotkey_q.put("toggle"),
+                previous=lambda: hotkey_q.put("prev"),
+                next_track=lambda: hotkey_q.put("next"),
+                update=lambda: control_q.put("update"),
+                quit_app=lambda: control_q.put("quit"),
+            )
+            if tray.start():
+                tray_state["tray"] = tray
+            else:
+                diag.log("tray", f"tray unavailable: {tray.error or 'setup timeout'}")
+                tray.stop()
+                tray = None
+        except Exception as e:
+            diag.log("tray", f"tray unavailable: {e}")
 
     def check_update_menu():
         try:
@@ -438,12 +563,31 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
         except Exception as e:
             diag.log("update", f"菜单检查更新失败: {e}")
 
+    window_actions["update"] = check_update_menu
     try:
-        webview.start(menu=[
-            Menu("__app__", [MenuAction("检查更新…", check_update_menu)]),
-            Menu("窗口", [MenuAction("显示窗口", show_window)]),
-        ])
+        if sys.platform == "win32":
+            webview.start(gui="edgechromium", menu=[
+                Menu("桃歌", [MenuAction("检查更新…", check_update_menu),
+                               MenuAction("显示窗口", show_window),
+                               MenuAction("退出", request_quit)]),
+            ])
+        else:
+            webview.start(menu=[
+                Menu("__app__", [MenuAction("检查更新…", check_update_menu)]),
+                Menu("窗口", [MenuAction("显示窗口", show_window)]),
+            ])
+    except Exception as e:
+        if sys.platform == "win32":
+            raise RuntimeError(
+                "无法启动 Microsoft Edge WebView2。请安装或修复最新版 WebView2 Runtime，"
+                f"然后重新启动桃歌。\n\n详细信息：{e}") from e
+        raise
     finally:
+        if tray is not None:
+            try:
+                tray.stop()
+            except Exception as e:
+                diag.log("tray", f"tray shutdown failed: {e}")
         try:
             if GLOBAL_KEYS is not None:
                 GLOBAL_KEYS.uninstall()
