@@ -117,7 +117,15 @@ if ($env:MOMO_CMAKE_BUILD) {
         throw "MOMO_CMAKE_BUILD is not a configured CMake directory: $CMakeBuild"
     }
 } else {
-    cmake -S native/momo-audio-win -B $CMakeBuild -A x64
+    $CMakeVersionLine = & cmake --version | Select-Object -First 1
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to determine CMake version.' }
+    $CMakeMajorMatch = [regex]::Match($CMakeVersionLine, '(?i)cmake version\s+(\d+)')
+    $CMakeConfigArgs = @()
+    if ($CMakeMajorMatch.Success -and [int]$CMakeMajorMatch.Groups[1].Value -ge 4) {
+        # CMake 4 removed compatibility with dependencies declaring cmake_minimum_required < 3.5.
+        $CMakeConfigArgs += '-DCMAKE_POLICY_VERSION_MINIMUM=3.5'
+    }
+    cmake -S native/momo-audio-win -B $CMakeBuild -A x64 @CMakeConfigArgs
     if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
 }
 cmake --build $CMakeBuild --config Release --parallel
