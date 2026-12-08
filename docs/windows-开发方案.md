@@ -766,7 +766,9 @@ hook           确认 pyinstaller-hooks-contrib 版本含 hook-torch，否则手
 
 因为 m4a/aac 解码走 ffmpeg 兜底，**thin 包不内置 ffmpeg 就等于不能播 m4a**（网易云下载的主流格式）。决策：两个变体都内置 `bin\ffmpeg.exe`（essentials 静态构建约 25–30 MB），并带 `licenses/ffmpeg-GPLv3.txt`。
 
-> ffmpeg 的许可不能只靠附一份 GPLv3 文本：M6 打包前须记录所用构建的精确版本、来源、配置与 SHA-256，并随发布包提供适用许可证和对应源码获取方式；同时核查 htdemucs 权重的来源、许可及再分发条件。未完成核查不得发布包含该组件的变体。
+> ffmpeg 的许可不能只靠附一份 GPLv3 文本：正式发布前须记录所用构建的精确版本、来源、配置与 SHA-256，并随发布包提供适用许可证和对应源码获取方式；同时核查 htdemucs 权重的来源、许可及再分发条件。未完成核查不得发布包含该组件的变体。
+>
+> 初步来源核查（2026-12-08，非法律意见）：[Demucs 官方 README](https://raw.githubusercontent.com/facebookresearch/demucs/main/README.md) 声明代码采用 MIT，但没有单独说明预训练 checkpoint 的授权；网上的第三方镜像出现 CC-BY-NC 标注，不能据此替代对本项目固定权重 `955717e8-8726e21a.th` 的权利确认。应取得该 checkpoint 权利方对随软件再分发的明确授权/条款后再解除门槛。[FFmpeg 官方法律说明](https://ffmpeg.org/legal.html) 指出启用 GPL 组件会使 FFmpeg 适用 GPL；本项目固定的 Gyan 9.1 essentials 二进制之完整构建来源、配置、对应源码/构建脚本交付路径仍须逐项核验，官方 FFmpeg 上游源码本身不自动等于该二进制的完整 corresponding source。当前仅保留内部验证，不对外发布。
 >
 > 备选：实现 Windows Media Foundation 的 AAC/MP4 解码路径，就能彻底摆脱对 ffmpeg 的播放依赖（MF 原生支持 mp3/aac/m4a/flac/alac/wav）。代价是多 300 行 COM 代码。**建议作为 v2 优化，不进本期。**
 
