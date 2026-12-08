@@ -22,6 +22,7 @@ from . import diag
 from . import fsio as FS
 from . import fingerprint as FP
 from .lyrics import automatic, document, normalize
+from .platform_win.paths import safe_filename
 from .lyric_rows import parse_rows as parse_v2_rows, render_rows as render_v2_rows
 from .lrc_doc import (NHLRC_MARK, GEN, _split_nhlrc,
                       new_token_ids, tokens_with_spans,
@@ -52,7 +53,7 @@ def _atomic_write(path: Path, text: str) -> None:
 def _read_original(path: Path) -> tuple[str, bool]:
     if not path.is_file():
         return "", False
-    text = path.read_text(encoding="utf-8", errors="ignore")
+    text = path.read_text(encoding="utf-8-sig", errors="ignore")
     # 0 字节/纯空白文件视为不存在，否则版本是 sha1("")，会永久 409。
     return (text, True) if text.strip() else ("", False)
 
@@ -102,7 +103,7 @@ def _snapshot(sp: Path) -> Path | None:
     """破坏性覆盖前保存带时间戳的快照；disabled 不是可恢复内容。"""
     if not sp.is_file():
         return None
-    text = sp.read_text(encoding="utf-8", errors="ignore")
+    text = sp.read_text(encoding="utf-8-sig", errors="ignore")
     if _is_disabled_text(text):
         return None
     bak_dir = sp.parent / "bak"
@@ -123,7 +124,7 @@ def _snapshot(sp: Path) -> Path | None:
 
 def _backup_once(sp: Path, bak: Path) -> bool:
     if sp.is_file() and not bak.exists():
-        text = sp.read_text(encoding="utf-8", errors="ignore")
+        text = sp.read_text(encoding="utf-8-sig", errors="ignore")
         if not text.strip() or _is_disabled_text(text):
             return False
         bak.parent.mkdir(parents=True, exist_ok=True)
@@ -139,8 +140,7 @@ def _disabled_text() -> str:
 
 
 def _safe_name(text: str) -> str:
-    s = BAD_CHARS.sub("_", text or "")
-    return re.sub(r"\s+", " ", s).strip().strip(".")
+    return re.sub(r"\s+", " ", BAD_CHARS.sub("_", text or "")).strip().strip(".")
 
 
 def _truncate_bytes(text: str, limit: int) -> str:
@@ -159,7 +159,10 @@ def _find(uid: str, suffix: str) -> Path | None:
 def store_name(title: str, artist: str, uid: str) -> str:
     parts = [x.strip() for x in (title, artist) if x and x.strip()]
     base = _safe_name(" - ".join(parts)) or "untitled"
-    return f"{_truncate_bytes(base, MAX_NAME_BYTES)}.{uid}.nhlrc"
+    base = _truncate_bytes(base, MAX_NAME_BYTES)
+    if os.name == "nt":
+        base = safe_filename(base)
+    return f"{base}.{uid}.nhlrc"
 
 
 def store_path(audio: str | Path, uid: str | None = None,
@@ -226,7 +229,7 @@ def store_index(uids=None) -> dict[str, bool]:
         for u in wanted:
             for p in LYRICS.glob(f"*.{u}.nhlrc"):
                 try:
-                    full = p.read_text(encoding="utf-8", errors="ignore")
+                    full = p.read_text(encoding="utf-8-sig", errors="ignore")
                     body, tail = _split_nhlrc(full)
                     has_text = _has_lyric_text(full, body, tail)
                     if tail and tail.get("v") == 2 and tail.get("disabled"):
@@ -245,7 +248,7 @@ def store_index(uids=None) -> dict[str, bool]:
     for p in LYRICS.glob("*.nhlrc"):
         u = p.name.rsplit(".", 2)[-2]
         try:
-            full = p.read_text(encoding="utf-8", errors="ignore")
+            full = p.read_text(encoding="utf-8-sig", errors="ignore")
             body, tail = _split_nhlrc(full)
             has_text = _has_lyric_text(full, body, tail)
             if tail and tail.get("v") == 2 and tail.get("disabled"):
@@ -279,7 +282,7 @@ def load_rows(audio: str | Path, uid: str | None = None,
     audio = Path(audio)
     u = uid or uid_of(audio)
     sp = store_path(audio, u, title, artist)
-    full = sp.read_text(encoding="utf-8", errors="ignore") if sp.is_file() else ""
+    full = sp.read_text(encoding="utf-8-sig", errors="ignore") if sp.is_file() else ""
     version = _version(full) if full.strip() else VERSION_NONE
 
     if full.strip():
@@ -412,7 +415,7 @@ def backup_status(audio: str | Path, uid: str | None = None,
     b = next((x for x in cands if x.is_file()), None)
     if not b:
         return {"exists": False}
-    text = b.read_text(encoding="utf-8", errors="ignore")
+    text = b.read_text(encoding="utf-8-sig", errors="ignore")
     if _is_disabled_text(text):
         return {"exists": False, "disabled": True}
     return {"exists": True, "path": str(b), "lines": _backup_lines(text),
@@ -490,7 +493,7 @@ def restore_backup(audio: str | Path, uid: str | None = None,
         if conflict:
             return conflict
         _snapshot(sp)
-        text = b.read_text(encoding="utf-8", errors="ignore")
+        text = b.read_text(encoding="utf-8-sig", errors="ignore")
         if _is_disabled_text(text):
             return {"ok": False, "error": "没有可恢复的歌词备份"}
         try:

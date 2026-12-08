@@ -15,6 +15,42 @@ from tests import _rows as H
 
 
 class TestLibrary(unittest.TestCase):
+    @unittest.skipUnless(__import__("os").name == "nt", "Windows import history paths")
+    def test_import_history_deduplicates_case_variants_without_rewriting_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audio = root / "Song.mp3"
+            audio.touch()
+            original = str(audio)
+            with patch.object(LIB, "IMPORTS", root / "imports.json"):
+                LIB.save_import(original, "Song", "Artist")
+                LIB.save_import(original.swapcase(), "Song", "Artist")
+                rows = LIB.load_imports()
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0]["audio"], original)
+
+    def test_case_sensitive_path_collision_is_reported_not_silently_merged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first, second = root / "Song.mp3", root / "song.mp3"
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            with patch.object(LIB, "IMPORTS", root / "imports.json"), \
+                 patch.object(LIB, "_IS_WINDOWS", True), \
+                 patch.object(LIB, "_path_key", side_effect=lambda p: str(p).lower()), \
+                 patch.object(LIB, "_distinct_path_files", return_value=True), \
+                 patch.object(LIB.diag, "log") as log:
+                (root / "imports.json").write_text(json.dumps([
+                    {"audio": str(first), "title": "First", "artist": "A"},
+                    {"audio": str(second), "title": "Second", "artist": "A"},
+                ]), encoding="utf-8")
+                rows = LIB.load_imports()
+                LIB.save_import(str(second), "Second", "A")
+            self.assertEqual([row["audio"] for row in rows], [str(first)])
+            self.assertGreaterEqual(log.call_count, 2)
+            self.assertTrue(all("case conflict" in str(call.args).lower()
+                                for call in log.call_args_list))
+
     def setUp(self):
         self.dir = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.dir / "歌手A - 曲A.mp3").write_bytes(b"x")

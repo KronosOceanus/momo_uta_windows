@@ -6,16 +6,25 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
+
+from momo_yomi.fsio import replace_file
 
 try:
     import fcntl
-except ImportError:  # pragma: no cover - macOS/Linux target
+except ImportError:  # pragma: no cover - Windows target
     fcntl = None
+
+if os.name == "nt":
+    import msvcrt
+else:  # pragma: no cover - non-Windows target
+    msvcrt = None
 
 _guard = threading.Lock()
 _locks: dict[str, threading.RLock] = {}
@@ -30,13 +39,41 @@ def read_json(path: str | Path, default=None):
         return default
 
 
+def _lock_file(fh) -> None:
+    if fcntl is not None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+    elif msvcrt is not None:
+        fh.seek(0, os.SEEK_END)
+        if fh.tell() == 0:
+            fh.write("\0")
+            fh.flush()
+        while True:
+            fh.seek(0)
+            try:
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                return
+            except OSError as exc:
+                if (getattr(exc, "winerror", None) not in (32, 33, 36)
+                        and exc.errno not in (errno.EACCES, errno.EDEADLK, errno.EAGAIN)):
+                    raise
+                time.sleep(0.05)
+
+
+def _unlock_file(fh) -> None:
+    if fcntl is not None:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+    elif msvcrt is not None:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+
+
 def atomic_write_text(path: str | Path, text: str, encoding: str = "utf-8") -> None:
-    """同目录临时文件 + fsync + os.replace。"""
+    """同目录临时文件 + fsync + 可重试替换。"""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.tmp-", dir=str(path.parent))
     try:
-        with os.fdopen(fd, "w", encoding=encoding) as fh:
+        with os.fdopen(fd, "w", encoding=encoding, newline="\n") as fh:
             fh.write(text)
             fh.flush()
             os.fsync(fh.fileno())
@@ -44,7 +81,7 @@ def atomic_write_text(path: str | Path, text: str, encoding: str = "utf-8") -> N
             os.chmod(tmp, (path.stat().st_mode & 0o777) if path.exists() else 0o644)
         except OSError:
             pass
-        os.replace(tmp, path)
+        replace_file(tmp, path)
     except Exception:
         try:
             os.unlink(tmp)
@@ -69,8 +106,7 @@ def locked(lock_path: str | Path):
             if depth == 0:
                 Path(key).parent.mkdir(parents=True, exist_ok=True)
                 fh = open(key, "a+")
-                if fcntl is not None:
-                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+                _lock_file(fh)
                 _handles[key] = fh
             _depth[key] = depth + 1
         try:
@@ -83,8 +119,7 @@ def locked(lock_path: str | Path):
                     fh = _handles.pop(key, None)
                     if fh is not None:
                         try:
-                            if fcntl is not None:
-                                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+                            _unlock_file(fh)
                         finally:
                             fh.close()
                 else:

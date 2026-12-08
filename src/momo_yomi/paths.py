@@ -13,8 +13,12 @@ _DEV_ROOT = Path(__file__).resolve().parents[2]
 _FROZEN = bool(getattr(sys, "frozen", False))
 BUNDLE = Path(getattr(sys, "_MEIPASS", _DEV_ROOT))
 _OLD_HOME = Path.home() / "Library" / "Application Support" / "nihonco uta"
-_NEW_HOME = Path.home() / "Library" / "Application Support" / "momo uta"
-if _FROZEN and not _NEW_HOME.exists() and _OLD_HOME.is_dir():
+if os.name == "nt":
+    _LOCAL_APPDATA = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+    _NEW_HOME = _LOCAL_APPDATA / "momo uta"
+else:
+    _NEW_HOME = Path.home() / "Library" / "Application Support" / "momo uta"
+if os.name != "nt" and _FROZEN and not _NEW_HOME.exists() and _OLD_HOME.is_dir():
     try:
         _OLD_HOME.rename(_NEW_HOME)     # 一次性迁移旧品牌数据
     except OSError:

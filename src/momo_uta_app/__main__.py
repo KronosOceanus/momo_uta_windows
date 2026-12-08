@@ -24,6 +24,7 @@ from momo_player.http.routes import TOKEN
 from momo_player.core import cache_cleanup as CACHE_CLEAN
 from momo_player.core import jobs as JOBS
 from momo_player.core import tools as TOOLS
+from momo_player.core.platform_win.paths import safe_filename as _safe_windows_filename
 from momo_player.version import __version__
 
 from momo_uta_app import logsetup
@@ -250,12 +251,15 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
             """保存文本；.lrc 扩展名写 alt_text（纯 LRC），其余写 text（.nhlrc）。"""
             try:
                 r = webview.windows[0].create_file_dialog(
-                    FileDialog.SAVE, save_filename=default_name)
+                    FileDialog.SAVE,
+                    save_filename=_safe_windows_filename(default_name)
+                    if sys.platform == "win32" else default_name)
                 if not r:
                     return ""
                 path = r if isinstance(r, str) else r[0]
                 body = alt_text if (alt_text and path.lower().endswith(".lrc")) else text
-                Path(path).write_text(body, encoding="utf-8")
+                with Path(path).open("w", encoding="utf-8", newline="\n") as output:
+                    output.write(body)
                 return path
             except Exception:
                 return ""
@@ -270,7 +274,7 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
                     return {}
                 path = r if isinstance(r, str) else r[0]
                 return {"name": Path(path).name,
-                        "text": Path(path).read_text(encoding="utf-8", errors="ignore")}
+                        "text": Path(path).read_text(encoding="utf-8-sig", errors="ignore")}
             except Exception:
                 return {}
 

@@ -12,6 +12,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
+from .fsio import replace_file
 from .paths import CONFIG, ROOT
 
 DEFAULTS = CONFIG / "defaults.json"
@@ -33,7 +34,7 @@ def _backup_bad(path: Path) -> str:
         n += 1
         out = base.with_name(f"{base.name}-{n}")
     try:
-        path.replace(out)
+        replace_file(path, out)
         return str(out)
     except OSError:
         # 跨卷/权限特殊情况下用复制，成功后删原文件。

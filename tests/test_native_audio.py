@@ -12,6 +12,18 @@ from unittest import mock
 from momo_player.service import native_audio as AUDIO
 
 
+_REAL_WIN_POPEN = AUDIO.WIN_CONSOLE.popen
+
+
+def install_fake_helper(testcase, script: Path):
+    if os.name == "nt":
+        testcase.enterContext(mock.patch.object(
+            AUDIO.WIN_CONSOLE, "popen",
+            side_effect=lambda _args, **kwargs: _REAL_WIN_POPEN(
+                [sys.executable, str(script)], **kwargs)))
+    return testcase.enterContext(mock.patch.object(AUDIO, "_helper_path", return_value=script))
+
+
 class NativeAudioBridgeTest(unittest.TestCase):
     def setUp(self):
         AUDIO._stop()
@@ -26,7 +38,6 @@ class NativeAudioBridgeTest(unittest.TestCase):
         self.assertEqual(cm.exception.kind, "helper_missing")
 
 
-    @unittest.skipIf(os.name == "nt", "POSIX helper fixture; replace with Windows fake-helper protocol test")
     def test_helper_stderr_is_drained_to_diag(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "helper"
@@ -43,7 +54,7 @@ for line in sys.stdin:
         loop_end=0, ended=False, engine=True)), flush=True)
 ''', encoding="utf-8")
             script.chmod(0o755)
-            with mock.patch.object(AUDIO, "_helper_path", return_value=script), \
+            with install_fake_helper(self, script), \
                  mock.patch.object(AUDIO.diag, "log") as log:
                 AUDIO.action({"action": "status"})
                 time.sleep(0.1)
@@ -71,7 +82,6 @@ for line in sys.stdin:
         self.assertIn("未知", result["error"])
 
 
-@unittest.skipIf(os.name == "nt", "POSIX-only helper process and pipe fixture; Windows protocol coverage is added in M2")
 class NativeAudioEventsBridgeTest(unittest.TestCase):
     def setUp(self):
         AUDIO._stop()
@@ -105,7 +115,9 @@ def request():
 def reply(req, load_id=None, ok=True, **fields):
     emit("reply", load_id, id=req["id"], ok=ok, **fields)
 
-''' + body, encoding="utf-8")
+'''+ body, encoding="utf-8")
+        if os.name == "nt":
+            return install_fake_helper(self, script)
         wrapper = self.root / "helper"
         wrapper.write_text(f"#!/bin/sh\nexec {shlex.quote(sys.executable)} "
                            f"{shlex.quote(str(script))} \"$@\"\n", encoding="utf-8")
@@ -250,7 +262,10 @@ input()
         initial = self.status()
         pid_file = self.root / "pid"
         self.until(lambda: pid_file.exists() and pid_file.stat().st_size)
-        os.kill(int(pid_file.read_text()), signal.SIGKILL)
+        if os.name == "nt":
+            AUDIO._EVENT_PROC.proc.kill()
+        else:
+            os.kill(int(pid_file.read_text()), signal.SIGKILL)
         self.until(lambda: self.poll(initial["epoch"], initial["seq"])["reset"])
         self.assertIsNone(self.poll(initial["epoch"], initial["seq"])["epoch"])
         self.assertEqual(helper_path.call_count, 1)
@@ -269,7 +284,10 @@ input()
                 self.status()
         self.assertTrue((self.root / "waiting").exists())
         self.assertEqual(cm.exception.kind, "helper_timeout")
-        self.assertEqual(old.proc.returncode, -signal.SIGKILL)
+        if os.name == "nt":
+            self.assertIsNotNone(old.proc.returncode)
+        else:
+            self.assertEqual(old.proc.returncode, -signal.SIGKILL)
         self.assertIsNone(self.poll(initial["epoch"], initial["seq"])["epoch"])
         replacement = self.status()
         self.assertNotEqual(replacement["epoch"], initial["epoch"])

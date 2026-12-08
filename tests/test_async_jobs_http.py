@@ -1,6 +1,6 @@
 """Loopback HTTP integration tests for async job commit and cache contracts."""
 import json
-import sys
+import os
 import tempfile
 import threading
 import time
@@ -409,8 +409,10 @@ class TestAsyncJobsHttp(unittest.TestCase):
         self.assertEqual(LIB.resolve(self.uid)["file"], str(self.audio))
         self.assertIsNone(LIB.resolve(self.stale_item["uid"]))
         index = json.loads(LI.INDEX.read_bytes())
-        self.assertEqual(list(index["records"]), [str(self.audio)])
-        self.assertEqual(index["records"][str(self.audio)]["uid"], self.uid)
+        index_key = os.path.normcase(str(self.audio)) if os.name == "nt" else str(self.audio)
+        self.assertEqual(list(index["records"]), [index_key])
+        self.assertEqual(index["records"][index_key]["uid"], self.uid)
+        self.assertEqual(index["records"][index_key]["file"], str(self.audio))
         self.assertEqual(index["meta"]["last_recovered"], 1)
         fingerprints = json.loads(FP.INDEX.read_bytes())
         self.assertEqual(fingerprints[str(self.audio)]["fp"], self.uid)
@@ -564,7 +566,6 @@ class TestAsyncJobsHttp(unittest.TestCase):
         loaded = self.api("/api/lrc", {"uid": self.uid})
         self.assertNotEqual(loaded["version"], fields["version"])
 
-    @unittest.skipIf(sys.platform == "win32", "waveform backend is ported in M4")
     def test_waveform_get_only_reads_cache_and_job_publishes_the_hit(self):
         pause = Pause()
         self.enterContext(patch.multiple(WAVE, RATE=100, STEP=0.02))

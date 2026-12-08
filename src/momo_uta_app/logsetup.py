@@ -14,6 +14,7 @@ import traceback
 from pathlib import Path
 
 from momo_yomi.config import APP
+from momo_yomi.fsio import replace_file
 from momo_yomi.paths import CACHE
 from momo_player.core import diag
 
@@ -30,12 +31,12 @@ def _rotate_files(log: Path, keep: int = KEEP_FILES) -> None:
         dst = log.with_name(f"{log.name}.{i + 1}")
         if src.is_file():
             try:
-                src.replace(dst)
+                replace_file(src, dst)
             except OSError:
                 pass
     if log.is_file():
         try:
-            log.replace(log.with_name(f"{log.name}.1"))
+            replace_file(log, log.with_name(f"{log.name}.1"))
         except OSError:
             pass
     # 清理超出保留数量的旧文件。

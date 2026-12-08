@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 import os
+import queue
 import selectors
 import signal
 import stat
@@ -22,7 +23,9 @@ from struct import iter_unpack
 from momo_yomi.config import WV
 from momo_yomi.paths import CACHE
 
+from . import fsio as FS
 from . import tools as TOOLS
+from .platform_win import console as WIN_CONSOLE
 
 WAVE_DIR = CACHE / "wave"
 STEP = WV["step"]    # 峰值步长（秒）
@@ -33,6 +36,7 @@ _SEM = threading.BoundedSemaphore(CONCURRENT)
 _locks: dict[str, tuple[threading.Lock, int]] = {}
 _locks_guard = threading.Lock()
 _POLL_S = 0.05
+_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _READ_BYTES = 16 * 1024
 _MAX_PEAKS = 500_000  # 默认步长约 2 小时 47 分，限制峰值与 JSON 内存占用。
 _MAX_CACHE_BYTES = 10 * 1024 * 1024
@@ -59,7 +63,8 @@ class _Version:
     def from_stat(cls, s: os.stat_result) -> _Version:
         if not stat.S_ISREG(s.st_mode):
             raise OSError("not a regular file")
-        return cls(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        return cls(s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns,
+                   0 if os.name == "nt" else s.st_ctime_ns)
 
 
 @dataclass(frozen=True)
@@ -147,7 +152,7 @@ def cached(request: WaveformRequest) -> dict | None:
     try:
         _require_current(request)
         with open(request._cache_path, "rb",
-                  opener=lambda path, flags: os.open(path, flags | os.O_NONBLOCK)) as fh:
+                  opener=lambda path, flags: os.open(path, flags | _NONBLOCK)) as fh:
             st = os.fstat(fh.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size > _MAX_CACHE_BYTES:
                 return None
@@ -206,10 +211,12 @@ def _acquired(lock, remaining: Callable[[], float]):
 
 
 def _read_peaks(proc: subprocess.Popen, request: WaveformRequest,
-                remaining: Callable[[], float]) -> dict:
+                remaining: Callable[[], float],
+                readers: list[threading.Thread] | None = None) -> dict:
     assert proc.stdout is not None
     fd = proc.stdout.fileno()
-    os.set_blocking(fd, False)
+    if os.name != "nt":
+        os.set_blocking(fd, False)
     per = int(request.rate * request.step)
     points: list[list[float]] = []
     cur_min, cur_max, cur_n, total = 0, 0, 0, 0
@@ -220,28 +227,73 @@ def _read_peaks(proc: subprocess.Popen, request: WaveformRequest,
             raise WaveformError("decode_failed", "波形峰值数量超过上限")
         points.append([round(cur_min / 32768.0, 4), round(cur_max / 32768.0, 4)])
 
-    with selectors.DefaultSelector() as selector:
-        selector.register(fd, selectors.EVENT_READ)
-        while True:
-            if not selector.select(min(_POLL_S, remaining())):
-                continue
+    def consume(chunk: bytes) -> None:
+        nonlocal cur_min, cur_max, cur_n, tail, total
+        chunk = tail + chunk
+        aligned = len(chunk) & ~1
+        tail = chunk[aligned:]
+        total += aligned // 2
+        for (value,) in iter_unpack("<h", chunk[:aligned]):
+            cur_min = min(cur_min, value) if cur_n else value
+            cur_max = max(cur_max, value) if cur_n else value
+            cur_n += 1
+            if cur_n == per:
+                append_bucket()
+                cur_n = 0
+
+    if os.name == "nt":
+        chunks: queue.Queue[bytes | None] = queue.Queue(maxsize=4)
+        reader_stop = threading.Event()
+
+        def deliver(chunk: bytes | None) -> bool:
+            while not reader_stop.is_set():
+                try:
+                    chunks.put(chunk, timeout=_POLL_S)
+                    return True
+                except queue.Full:
+                    continue
+            return False
+
+        def read_pipe() -> None:
             try:
-                chunk = os.read(fd, _READ_BYTES)
-            except BlockingIOError:
-                continue
-            if not chunk:
-                break
-            chunk = tail + chunk
-            aligned = len(chunk) & ~1
-            tail = chunk[aligned:]
-            total += aligned // 2
-            for (value,) in iter_unpack("<h", chunk[:aligned]):
-                cur_min = min(cur_min, value) if cur_n else value
-                cur_max = max(cur_max, value) if cur_n else value
-                cur_n += 1
-                if cur_n == per:
-                    append_bucket()
-                    cur_n = 0
+                while not reader_stop.is_set():
+                    chunk = proc.stdout.read(_READ_BYTES)
+                    if not chunk or not deliver(chunk):
+                        break
+            except OSError:
+                pass
+            finally:
+                deliver(None)
+
+        reader = threading.Thread(target=read_pipe, name="waveform-stdout", daemon=True)
+        if readers is not None:
+            readers.append(reader)
+        reader.start()
+        try:
+            while True:
+                remaining()
+                try:
+                    chunk = chunks.get(timeout=min(_POLL_S, remaining()))
+                except queue.Empty:
+                    continue
+                if chunk is None:
+                    break
+                consume(chunk)
+        finally:
+            reader_stop.set()
+    else:
+        with selectors.DefaultSelector() as selector:
+            selector.register(fd, selectors.EVENT_READ)
+            while True:
+                if not selector.select(min(_POLL_S, remaining())):
+                    continue
+                try:
+                    chunk = os.read(fd, _READ_BYTES)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    break
+                consume(chunk)
 
     # EOF is not process completion: stderr is discarded and wait remains bounded.
     while True:
@@ -263,7 +315,7 @@ def _read_peaks(proc: subprocess.Popen, request: WaveformRequest,
 def _open_audio(request: WaveformRequest):
     # Pin the opened inode; a FIFO replacing it between stat/open must not block us.
     try:
-        fd = os.open(request.path, os.O_RDONLY | os.O_NONBLOCK)
+        fd = os.open(request.path, os.O_RDONLY | _NONBLOCK)
     except OSError as e:
         _require_current(request)
         raise WaveformError("decode_failed", "无法打开音频文件") from e
@@ -286,34 +338,42 @@ def _decode(request: WaveformRequest, remaining: Callable[[], float]) -> dict:
     with _open_audio(request) as fd:
         remaining()
         try:
-            proc = subprocess.Popen(
-                [ffmpeg, "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
-                 "-i", f"/dev/fd/{fd}", "-ac", "1", "-ar", str(request.rate), "-f", "s16le", "-"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                bufsize=0, pass_fds=(fd,), start_new_session=True,
-            )
+            if os.name == "nt":
+                args = [ffmpeg, "-v", "error", "-xerror", "-nostdin", "-i", str(request.path),
+                        "-ac", "1", "-ar", str(request.rate), "-f", "s16le", "-"]
+                proc = WIN_CONSOLE.popen(
+                    args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL, bufsize=0)
+            else:
+                args = [ffmpeg, "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
+                        "-i", f"/dev/fd/{fd}", "-ac", "1", "-ar", str(request.rate), "-f", "s16le", "-"]
+                proc = subprocess.Popen(
+                    args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    bufsize=0, pass_fds=(fd,), start_new_session=True)
         except FileNotFoundError as e:
             raise WaveformError("ffmpeg_missing", "没有 ffmpeg") from e
         except OSError as e:
             raise WaveformError("decode_failed", "无法启动 ffmpeg") from e
+        readers: list[threading.Thread] = []
         try:
-            return _read_peaks(proc, request, remaining)
+            return _read_peaks(proc, request, remaining, readers)
         except (OSError, ValueError) as e:
             raise WaveformError("decode_failed", "波形解码失败") from e
         finally:
-            try:
-                if proc.returncode is None:
-                    # Kill the isolated group even when a child still holds stdout.
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-            finally:
+            if os.name == "nt":
+                stopped = proc.stop()
+                for reader in readers:
+                    reader.join(timeout=1)
+                if stopped and not any(reader.is_alive() for reader in readers):
+                    proc.stdout.close()
+            else:
                 try:
+                    if proc.returncode is None:
+                        with suppress(ProcessLookupError):
+                            os.killpg(proc.pid, signal.SIGKILL)
                     if proc.stdout is not None:
                         proc.stdout.close()
                 finally:
-                    # Do not release the execution slot until the killed child is reaped.
                     proc.wait()
 
 
@@ -340,7 +400,7 @@ def _publish(request: WaveformRequest, out: dict, remaining: Callable[[], float]
         if begin_commit is not None and begin_commit() is False:
             raise WaveformError("canceled", "波形生成已取消")
         _require_current(request)
-        os.replace(tmp, path)
+        FS.replace_file(tmp, path)
         tmp = None
         # Source writes cannot share our lock. Reject success if the rename raced
         # one. The snapshot remains addressable only by its captured version.

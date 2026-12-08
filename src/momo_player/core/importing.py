@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from collections import defaultdict
@@ -33,26 +34,41 @@ def _stem_key(s: str) -> str:
     return normalize.normalize_name(s)
 
 
-def _unique_paths(items):
-    seen = set()
-    out = []
-    for p in items:
-        try:
-            key = str(p.resolve())
-        except OSError:
-            key = str(p)
-        if key in seen:
+def _norm_path_key(value: str) -> str:
+    return os.path.normcase(value) if os.name == "nt" else value
+
+
+def _file_identity(path: Path) -> tuple[int, int] | None:
+    try:
+        stat = path.stat()
+        return (stat.st_dev, stat.st_ino) if stat.st_ino else None
+    except OSError:
+        return None
+
+
+def _unique_paths(items, conflicts: list[tuple[Path, Path]] | None = None):
+    unique: dict[str, Path] = {}
+    conflicted: set[str] = set()
+    for path in items:
+        key = _canonical(path)
+        if key in conflicted:
             continue
-        seen.add(key)
-        out.append(p)
-    return out
+        previous = unique.get(key)
+        if previous is None:
+            unique[key] = path
+        elif (conflicts is not None and str(previous) != str(path)
+              and _file_identity(previous) != _file_identity(path)):
+            conflicts.append((previous, path))
+            del unique[key]
+            conflicted.add(key)
+    return list(unique.values())
 
 
 def _canonical(p: str | Path) -> str:
     try:
-        return str(Path(p).resolve(strict=False))
+        return _norm_path_key(str(Path(p).resolve(strict=False)))
     except OSError:
-        return str(Path(p).absolute())
+        return _norm_path_key(str(Path(p).absolute()))
 
 
 def _lyric_base(p: Path) -> str:
@@ -208,7 +224,8 @@ def import_paths(paths: list[str], pool_audio: list[str] | None = None,
             elif with_lrc and p.suffix.lower() in LYRIC_EXT:
                 lrcs.append(p)
 
-    incoming_audio = _unique_paths(incoming_audio)
+    path_conflicts: list[tuple[Path, Path]] = []
+    incoming_audio = _unique_paths(incoming_audio, path_conflicts)
     if with_lrc:
         seen_dirs = set()
         for audio in incoming_audio:
@@ -224,7 +241,7 @@ def import_paths(paths: list[str], pool_audio: list[str] | None = None,
                                      f"扫描文件超过 {MAX_SCAN_FILES} 个")
                 if p.suffix.lower() in LYRIC_EXT:
                     lrcs.append(p)
-    lrcs = _unique_paths(lrcs) if with_lrc else []
+    lrcs = _unique_paths(lrcs, path_conflicts) if with_lrc else []
     rejected = _unique_paths(rejected)
     if len(incoming_audio) + len(lrcs) > MAX_SCAN_FILES:
         return _too_many(incoming_audio, lrcs, f"扫描文件超过 {MAX_SCAN_FILES} 个")
@@ -297,7 +314,10 @@ def import_paths(paths: list[str], pool_audio: list[str] | None = None,
             else:
                 ambiguous_components.append((comp_audio, comp_lyrics))
 
-    added, pending, failed = [], [], []
+    added, pending = [], []
+    failed = [{"audio": str(first), "lrc": str(second),
+               "error": f"路径大小写冲突，已跳过：{first} ↔ {second}"}
+              for first, second in path_conflicts]
     overwritten = ambiguous = 0
     consumed_lyrics: set[str] = set()
     pair_content = {}
@@ -308,7 +328,7 @@ def import_paths(paths: list[str], pool_audio: list[str] | None = None,
         key = _canonical(path)
         if key not in cache:
             try:
-                raw = path.read_text(encoding="utf-8", errors="ignore")
+                raw = path.read_text(encoding="utf-8-sig", errors="ignore")
                 no_lyric = LRC.is_no_lyric_document(raw)
                 valid, why = LRC.valid_import(raw)
                 cache[key] = {"text": raw, "valid": bool(valid or no_lyric),

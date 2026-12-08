@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import threading
 from pathlib import Path
 
@@ -27,7 +28,7 @@ def _source_version() -> str:
 
 VERSION = _source_version()
 _FIELDS = ("key", "uid", "stem", "orig", "title", "artist",
-           "group", "source", "lang", "suspect")
+           "group", "source", "lang", "suspect", "file")
 _lock = threading.RLock()
 _data: dict | None = None
 _dirty = False
@@ -49,6 +50,11 @@ def _load() -> dict:
     return _data
 
 
+def _path_key(path: str | Path) -> str:
+    value = str(path)
+    return os.path.normcase(value) if os.name == "nt" else value
+
+
 def get(path: str | Path) -> dict | None:
     p = Path(path)
     try:
@@ -56,7 +62,7 @@ def get(path: str | Path) -> dict | None:
     except Exception:
         return None
     with _lock:
-        rec = _load().get(str(p))
+        rec = _load().get(_path_key(p))
     if not rec or rec.get("size") != st.st_size or rec.get("mtime") != st.st_mtime:
         return None
     return dict(rec)
@@ -72,7 +78,7 @@ def put(entry: dict) -> None:
     rec = {k: entry.get(k) for k in _FIELDS if k in entry}
     rec.update({"size": st.st_size, "mtime": st.st_mtime})
     with _lock:
-        _load()[str(p)] = rec
+        _load()[_path_key(p)] = rec
         _dirty = True
 
 
@@ -92,7 +98,7 @@ def set_meta(data: dict) -> None:
 def prune(valid_paths) -> None:
     """全量扫描后删掉不再存在的路径记录。"""
     global _dirty
-    valid = {str(p) for p in valid_paths}
+    valid = {_path_key(p) for p in valid_paths}
     with _lock:
         recs = _load()
         for path in list(recs):
@@ -107,7 +113,7 @@ def prune_paths(paths) -> None:
     with _lock:
         recs = _load()
         for raw in paths:
-            key = str(raw)
+            key = _path_key(raw)
             if key in recs:
                 recs.pop(key, None)
                 _dirty = True
@@ -120,7 +126,7 @@ def paths_by_uid() -> dict[str, list[str]]:
             if path.startswith("_") or not isinstance(rec, dict):
                 continue
             if rec.get("uid"):
-                out.setdefault(str(rec["uid"]), []).append(path)
+                out.setdefault(str(rec["uid"]), []).append(str(rec.get("file") or path))
     for paths in out.values():
         paths.sort()
     return out

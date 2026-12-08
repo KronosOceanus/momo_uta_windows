@@ -22,6 +22,7 @@ from urllib.parse import unquote, urlsplit
 
 from ..core import diag
 from ..core import library as LIB
+from ..core.platform_win import console as WIN_CONSOLE
 
 _LOCK = threading.RLock()
 _SEQ = 0
@@ -143,17 +144,23 @@ def _invalidate_events(generation: _EventProcess, error: NativeAudioError) -> bo
 def _reap_events(generation: _EventProcess) -> None:
     # The invalidator alone reaps this process. Only the reader closes stdout.
     p = generation.proc
-    try:
-        if p.poll() is None:
-            p.kill()
-    except OSError:
-        pass
-    try:
-        p.wait()
-    except OSError:
-        pass
+    if os.name == "nt":
+        reaped = p.stop(grace_s=0)
+    else:
+        try:
+            if p.poll() is None:
+                p.kill()
+        except OSError:
+            pass
+        try:
+            p.wait()
+        except OSError:
+            pass
+        reaped = True
     if generation.writer_thread is not None:
         generation.write_queue.put(None)
+    if not reaped:
+        return
     with generation.stdin_lock:
         if p.stdin:
             try:
@@ -342,10 +349,9 @@ def _start_events() -> _EventProcess:
         raise NativeAudioError("helper_missing", "原生音频 helper 未构建")
     try:
         if sys.platform == "win32":
-            p = subprocess.Popen(
+            p = WIN_CONSOLE.popen(
                 [str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, bufsize=0, close_fds=True,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+                stderr=subprocess.PIPE, bufsize=0, close_fds=True)
         else:
             p = subprocess.Popen(
                 [str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

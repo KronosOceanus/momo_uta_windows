@@ -24,6 +24,26 @@ from .lyrics import automatic, document, normalize
 
 MUSIC = Path.home() / "Music" / "网易云音乐"
 IMPORTS = ROOT / "data" / "curated" / "imports.json"     # 导入的音频路径（不在 music_dirs 里也能列）
+_IS_WINDOWS = os.name == "nt"
+
+
+def _path_key(path: str | Path) -> str:
+    value = str(path)
+    return os.path.normcase(value) if _IS_WINDOWS else value
+
+
+def _distinct_path_files(first: str, second: str) -> bool:
+    if first == second:
+        return False
+    try:
+        left, right = Path(first).stat(), Path(second).stat()
+        if left.st_ino and right.st_ino:
+            return (left.st_dev, left.st_ino) != (right.st_dev, right.st_ino)
+    except OSError:
+        pass
+    return True
+
+
 CACHE: dict = {}          # idx(str) -> 歌曲条目（列表顺序）
 BY_UID: dict = {}         # uid -> 歌曲条目（唯一歌曲身份）
 LAST_MISSING: list[str] = []   # 最近一次加载未解析到的歌单 uid
@@ -54,16 +74,20 @@ def load_imports() -> list[dict]:
     if not isinstance(raw, list):
         return []
     out: list[dict] = []
-    seen: set[str] = set()
+    seen: dict[str, str] = {}
     for row in raw:
         if not isinstance(row, dict):
             continue
         audio = row.get("audio")
         if not isinstance(audio, str) or not audio:
             continue
-        if audio in seen:
+        key = _path_key(audio)
+        if key in seen:
+            previous = seen[key]
+            if _IS_WINDOWS and _distinct_path_files(previous, audio):
+                diag.log("library", f"Windows import path case conflict: {previous} <> {audio}")
             continue
-        seen.add(audio)
+        seen[key] = audio
         out.append({
             "audio": audio,
             "title": row.get("title") if isinstance(row.get("title"), str) else "",
@@ -76,8 +100,12 @@ def save_import(audio: str, title: str, artist: str) -> None:
     lock = IMPORTS.with_suffix(".lock")
     with FS.locked(lock):
         rows = load_imports()
-        if any(r.get("audio") == audio for r in rows):
-            return
+        for row in rows:
+            existing = row.get("audio") or ""
+            if _path_key(existing) == _path_key(audio):
+                if _IS_WINDOWS and _distinct_path_files(existing, audio):
+                    diag.log("library", f"Windows import path case conflict: {existing} <> {audio}")
+                return
         rows.append({"audio": audio, "title": title, "artist": artist})
         FS.atomic_write_json(IMPORTS, rows, indent=1)
 
@@ -190,11 +218,12 @@ def _resolve_uid(uid: str) -> tuple[Path, str] | None:
             paths.append(Path(str(row["audio"])).expanduser())
     seen = set()
     for p in paths:
-        if str(p) in seen or not p.is_file():
+        if _path_key(p) in seen or not p.is_file():
             continue
-        seen.add(str(p))
-        e = _entry(p, "导入" if p in [Path(str(r.get("audio") or "")).expanduser()
-                                     for r in load_imports() if r.get("audio")] else (p.parent.name or "曲库"))
+        seen.add(_path_key(p))
+        imported = {_path_key(Path(str(r.get("audio") or "")).expanduser())
+                    for r in load_imports() if r.get("audio")}
+        e = _entry(p, "导入" if _path_key(p) in imported else (p.parent.name or "曲库"))
         if e and str(e["uid"]) == str(uid):
             return p, e.get("group", "")
     return None
@@ -416,7 +445,7 @@ def load_for_playlists() -> list[dict]:
     elif stale_paths:
         LI.set_meta({**LI.meta(), "last_offline": True})
 
-    import_paths = {str(Path(str(r.get("audio") or "")).expanduser())
+    import_paths = {_path_key(Path(str(r.get("audio") or "")).expanduser())
                     for r in load_imports() if r.get("audio")}
 
     def fill_from_imports(missing: set[str]) -> bool:
@@ -442,13 +471,14 @@ def load_for_playlists() -> list[dict]:
         seen: set[str] = set()
         loaded: set[str] = set()
         for uid, p in sorted(chosen.items(), key=lambda x: str(x[1])):
-            e = _entry(p, "导入" if str(p) in import_paths else (p.parent.name or "曲库"), stored)
+            e = _entry(p, "导入" if _path_key(p) in import_paths else (p.parent.name or "曲库"), stored)
             # 索引路径可能已经被替换成另一段音频；不能把新 uid 当成旧歌。
             if not e or str(e.get("uid")) != str(uid):
                 continue
-            if e["file"] in seen:
+            key = _path_key(e["file"])
+            if key in seen:
                 continue
-            seen.add(e["file"])
+            seen.add(key)
             loaded.add(str(uid))
             out.append(e)
         return out, loaded

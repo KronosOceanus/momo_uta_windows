@@ -69,6 +69,21 @@ class TestTargetedPrune(unittest.TestCase):
             self.assertNotIn(str(a), remaining)
             self.assertIn(str(b), remaining)
 
+class TestWindowsIndexNormalization(unittest.TestCase):
+    @unittest.skipUnless(__import__("os").name == "nt", "Windows path normalization")
+    def test_case_variants_share_cache_key_but_preserve_display_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            audio = Path(tmp) / "Song.mp3"
+            audio.touch()
+            with patch.object(LI, "INDEX", Path(tmp) / "index.json"), \
+                 patch.object(LI, "_data", {}), patch.object(LI, "_dirty", False):
+                LI.put({"file": str(audio), "uid": "song", "title": "Song", "artist": "A"})
+                changed_case = str(audio).swapcase()
+                LI.put({"file": changed_case, "uid": "song", "title": "Song", "artist": "A"})
+                self.assertEqual(len(LI._data), 1)
+                self.assertEqual(LI.paths_by_uid()["song"], [changed_case])
+
+
 class TestMalformedIndex(unittest.TestCase):
     def test_non_object_or_bad_records_are_empty(self):
         import json

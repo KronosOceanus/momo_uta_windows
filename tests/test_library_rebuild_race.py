@@ -1,5 +1,6 @@
 """Controlled interleavings between a full scan and per-path library updates."""
 import json
+import os
 import tempfile
 import threading
 import unittest
@@ -55,7 +56,9 @@ class TestRebuildRace(unittest.TestCase):
     def assert_index_uid(self, path, uid):
         records = json.loads(LIB.LI.INDEX.read_bytes())["records"]
         fingerprints = json.loads(LIB.FP.INDEX.read_bytes())
-        self.assertEqual(records[str(path)]["uid"], uid)
+        path_key = os.path.normcase(str(path)) if os.name == "nt" else str(path)
+        self.assertEqual(records[path_key]["uid"], uid)
+        self.assertEqual(records[path_key]["file"], str(path))
         self.assertEqual(fingerprints[str(path)]["fp"], uid)
 
     def test_import_after_traversal_survives_prune_and_publication(self):

@@ -19,9 +19,17 @@ _ENABLED = (sys.platform == "win32" and bool(audio._helper_path())
 
 @unittest.skipUnless(_ENABLED, "requires an audio device and MOMO_RUN_AUDIO_INTEGRATION=1")
 class TestWindowsAudioPlayback(unittest.TestCase):
-    def test_wav_play_pause_seek_and_unicode_path(self):
+    def test_wav_play_pause_seek_and_long_unicode_path(self):
         with tempfile.TemporaryDirectory(prefix="桃歌音频-") as directory:
-            path = os.path.join(directory, "测试音频.wav")
+            folder = os.path.join(directory, *[str(index) * 72 for index in range(4)])
+            try:
+                os.makedirs(folder)
+            except OSError as exc:
+                if exc.winerror == 206:
+                    self.skipTest("requires Windows LongPathsEnabled")
+                raise
+            path = os.path.join(folder, "测试音频.wav")
+            self.assertGreater(len(path), 260)
             rate = 48000
             with wave.open(path, "wb") as output:
                 output.setnchannels(2)

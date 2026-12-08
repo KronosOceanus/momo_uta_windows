@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import math
 import os
+import queue
 import selectors
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -15,6 +17,7 @@ from threading import Event
 from time import monotonic
 
 from momo_yomi.config import LY as CFG
+from ..platform_win import console as WIN_CONSOLE
 
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _READ_BYTES = 64 * 1024
@@ -76,6 +79,63 @@ def _curl_env(url: str) -> dict[str, str] | None:
     return env
 
 
+def _read_windows_pipes(transfer, body: bytearray, remaining_time, cancel_event: Event | None,
+                        readers: list[threading.Thread]) -> bytes:
+    assert transfer.stdout is not None and transfer.stderr is not None
+    chunks: queue.Queue[tuple[str, bytes | None]] = queue.Queue(maxsize=8)
+    reader_stop = threading.Event()
+
+    def deliver(name: str, chunk: bytes | None) -> bool:
+        while not reader_stop.is_set():
+            try:
+                chunks.put((name, chunk), timeout=_CANCEL_POLL_S)
+                return True
+            except queue.Full:
+                continue
+        return False
+
+    def read_stream(name: str, stream) -> None:
+        try:
+            while not reader_stop.is_set():
+                chunk = stream.read(_READ_BYTES)
+                if not chunk or not deliver(name, chunk):
+                    break
+        except OSError:
+            pass
+        finally:
+            deliver(name, None)
+
+    for name, stream in (("stdout", transfer.stdout), ("stderr", transfer.stderr)):
+        reader = threading.Thread(target=read_stream, args=(name, stream),
+                                  name=f"curl-{name}", daemon=True)
+        readers.append(reader)
+        reader.start()
+
+    open_streams = {"stdout", "stderr"}
+    status = bytearray()
+    try:
+        while open_streams:
+            wait = remaining_time()
+            if cancel_event is not None:
+                wait = min(wait, _CANCEL_POLL_S)
+            try:
+                name, chunk = chunks.get(timeout=wait)
+            except queue.Empty:
+                continue
+            remaining_time()
+            if chunk is None:
+                open_streams.discard(name)
+            elif name == "stdout":
+                body.extend(chunk)
+                if len(body) > _MAX_RESPONSE_BYTES:
+                    raise LyricsNetworkError("上游响应过大")
+            elif len(status) < 16384:
+                status.extend(chunk[:16384 - len(status)])
+    finally:
+        reader_stop.set()
+    return bytes(status)
+
+
 def fetch_text(url: str, *, deadline: float, cancel_event: Event | None,
                headers: Mapping[str, str], https_only: bool = True, timeout_s: float = math.inf) -> str:
     """Fetch one UTF-8 response within the request and absolute search deadlines.
@@ -106,30 +166,36 @@ def fetch_text(url: str, *, deadline: float, cancel_event: Event | None,
         args.extend(("--header", f"{name}: {value}"))
     args.extend(("--max-time", f"{max(0.001, remaining_time()):.3f}", "--globoff", "--url", url))
     body = bytearray()
+    status = b""
+    windows_readers: list[threading.Thread] = []
+    spawn = WIN_CONSOLE.popen if os.name == "nt" else subprocess.Popen
     try:
-        with subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, env=env) as transfer:
+        with spawn(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                   stderr=subprocess.PIPE, env=env, bufsize=0) as transfer:
             try:
-                assert transfer.stdout is not None
-                fd = transfer.stdout.fileno()
-                with selectors.DefaultSelector() as output:
-                    output.register(fd, selectors.EVENT_READ)
-                    while True:
-                        wait = remaining_time()
-                        if cancel_event is not None:
-                            wait = min(wait, _CANCEL_POLL_S)
-                        ready = output.select(wait)
-                        remaining_time()
-                        if not ready:
-                            continue
-                        # A single OS read does not wait for a full chunk.
-                        chunk = os.read(fd, min(_READ_BYTES, _MAX_RESPONSE_BYTES - len(body) + 1))
-                        remaining_time()
-                        if not chunk:
-                            break
-                        body.extend(chunk)
-                        if len(body) > _MAX_RESPONSE_BYTES:
-                            raise LyricsNetworkError("上游响应过大")
+                if os.name == "nt":
+                    status = _read_windows_pipes(transfer, body, remaining_time, cancel_event, windows_readers)
+                else:
+                    assert transfer.stdout is not None
+                    fd = transfer.stdout.fileno()
+                    with selectors.DefaultSelector() as output:
+                        output.register(fd, selectors.EVENT_READ)
+                        while True:
+                            wait = remaining_time()
+                            if cancel_event is not None:
+                                wait = min(wait, _CANCEL_POLL_S)
+                            ready = output.select(wait)
+                            remaining_time()
+                            if not ready:
+                                continue
+                            # A single OS read does not wait for a full chunk.
+                            chunk = os.read(fd, min(_READ_BYTES, _MAX_RESPONSE_BYTES - len(body) + 1))
+                            remaining_time()
+                            if not chunk:
+                                break
+                            body.extend(chunk)
+                            if len(body) > _MAX_RESPONSE_BYTES:
+                                raise LyricsNetworkError("上游响应过大")
                 while transfer.poll() is None:
                     wait = min(remaining_time(), _CANCEL_POLL_S)
                     if cancel_event is not None:
@@ -141,26 +207,30 @@ def fetch_text(url: str, *, deadline: float, cancel_event: Event | None,
                     raise LyricsRequestTimeout("上游请求超时")
                 if transfer.returncode:
                     # In silent mode stderr carries only the fixed-size write-out status.
-                    assert transfer.stderr is not None
+                    if os.name != "nt":
+                        assert transfer.stderr is not None
+                        status = transfer.stderr.read(3)
                     code = transfer.returncode
                     if code == 22:
-                        status = transfer.stderr.read(3)
-                        if status == b"429":
+                        if status[:3] == b"429":
                             raise LyricsRateLimited("上游请求频率受限")
-                        if status in (b"500", b"502", b"503", b"504"):
-                            raise LyricsTransientError(f"上游请求失败 (HTTP {status.decode('ascii')})")
+                        if status[:3] in (b"500", b"502", b"503", b"504"):
+                            raise LyricsTransientError(
+                                f"上游请求失败 (HTTP {status[:3].decode('ascii')})")
                     if code in (18, 52, 55, 56, 92):
                         raise LyricsTransientError(f"上游连接中断 (curl {code})")
                     raise LyricsNetworkError(f"上游请求失败 (curl {code})")
             finally:
-                if transfer.poll() is None:
+                if os.name != "nt" and transfer.poll() is None:
                     transfer.kill()
-                # Popen's context manager closes the pipe and waits for curl.
     except ManualSearchTimeout:  # Also an OSError, but never eligible for retry.
         raise
     except OSError as exc:
         check_search_budget(deadline, cancel_event)
         raise LyricsNetworkError(str(exc)) from exc
+    finally:
+        for reader in windows_readers:
+            reader.join(timeout=1)
     text = body.decode("utf-8", "replace")
     check_search_budget(deadline, cancel_event)
     return text

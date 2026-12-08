@@ -26,7 +26,8 @@ from momo_yomi.config import VC
 from . import diag
 from . import fsio as FS
 from . import tools as TOOLS
-from momo_yomi.paths import VOCALS
+from .platform_win import console as WIN_CONSOLE
+from momo_yomi.paths import CACHE, VOCALS
 
 TMP_ROOT = VOCALS.parent / "tmp" / "vocals"
 MODEL = VC["model"]
@@ -149,11 +150,11 @@ def _kill_proc(ticket: Ticket | None, process: subprocess.Popen | None = None) -
     p = process or (ticket._proc if ticket else None)
     if not p:
         return
+    if os.name == "nt":
+        p.stop()
+        return
     try:
-        if os.name == "posix":
-            os.killpg(p.pid, signal.SIGKILL)
-        else:
-            p.kill()
+        os.killpg(p.pid, signal.SIGKILL)
     except Exception:
         try:
             p.kill()
@@ -301,8 +302,9 @@ def _run_process(cmd: list[str], *, timeout: float, env: dict | None = None,
     if _is_canceled(uid, ticket):
         raise Cancelled()
     with tempfile.TemporaryFile(mode="w+t") as out_file, tempfile.TemporaryFile(mode="w+t") as err_file:
-        p = subprocess.Popen(cmd, stdout=out_file, stderr=err_file, text=True,
-                             env=env, start_new_session=(os.name == "posix"))
+        spawn = WIN_CONSOLE.popen if os.name == "nt" else subprocess.Popen
+        options = {} if os.name == "nt" else {"start_new_session": True}
+        p = spawn(cmd, stdout=out_file, stderr=err_file, text=True, env=env, **options)
         if ticket:
             ticket._proc = p
         try:
@@ -311,8 +313,6 @@ def _run_process(cmd: list[str], *, timeout: float, env: dict | None = None,
             try:
                 p.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                _kill_proc(ticket, p)
-                p.wait()
                 if _is_canceled(uid, ticket):
                     raise Cancelled()
                 raise SeparationTimeout(timeout_message)
@@ -322,11 +322,14 @@ def _run_process(cmd: list[str], *, timeout: float, env: dict | None = None,
             err_file.seek(0)
             return subprocess.CompletedProcess(cmd, p.returncode, out_file.read(), err_file.read())
         finally:
-            if p.poll() is None:
-                _kill_proc(ticket, p)
-                p.wait()
-            if ticket and ticket._proc is p:
-                ticket._proc = None
+            try:
+                if p.poll() is None:
+                    _kill_proc(ticket, p)
+                    if os.name != "nt":
+                        p.wait()
+            finally:
+                if ticket and ticket._proc is p:
+                    ticket._proc = None
 
 
 def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
@@ -343,6 +346,9 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
                                 "-n", MODEL, "-o", str(tmp), audio]
         env = dict(os.environ)
         env.setdefault("HF_ENDPOINT", VC["hf_endpoint"])   # 国内直连 HF 会卡住
+        torch_home = CACHE / "torch"
+        torch_home.mkdir(parents=True, exist_ok=True)
+        env["TORCH_HOME"] = str(torch_home)
         r = _run_process(cmd, env=env, timeout=float(VC["run_timeout_s"]),
                          timeout_message="人声分离执行超时", uid=uid, ticket=ticket)
         if _is_canceled(uid, ticket):
@@ -389,7 +395,7 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
             if ticket and ticket._cancel.is_set():
                 raise Cancelled()
             if m["has_vocals"]:
-                os.replace(staged_wav, wav)
+                FS.replace_file(staged_wav, wav)
             FS.atomic_write_json(meta_path, m, indent=1)
         return m
     finally:

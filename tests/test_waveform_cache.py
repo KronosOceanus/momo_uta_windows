@@ -16,11 +16,11 @@ from momo_player.core import waveform
 
 
 _REAL_POPEN = subprocess.Popen
+_REAL_WIN_SPAWN = waveform.WIN_CONSOLE.popen
+_REAL_SPAWN = _REAL_WIN_SPAWN if os.name == "nt" else _REAL_POPEN
 _SAMPLE = struct.pack("<hhhhhhh", -32768, 16384, 0, 32767, -8192, 8192, 4096)
 _EMIT_PCM = f"import os; os.write(1, {_SAMPLE!r})"
 
-
-@unittest.skipIf(os.name == "nt", "POSIX waveform process/cache fixture; re-enable after Windows M4 port")
 class TestWaveform(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -39,22 +39,39 @@ class TestWaveform(unittest.TestCase):
         options.update(overrides)
         return waveform.generate(request or self.request, **options)
 
+    def make_symlink(self, link: Path, target: Path) -> None:
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            if os.name == "nt" and getattr(exc, "winerror", None) == 1314:
+                self.skipTest("symlink privilege is unavailable")
+            raise
+
+    def spawn_patch(self, side_effect):
+        target = waveform.WIN_CONSOLE if os.name == "nt" else waveform.subprocess
+        attribute = "popen" if os.name == "nt" else "Popen"
+        return patch.object(target, attribute, side_effect=side_effect)
+
     def mock_decoder(self, program):
         procs = []
         self.enterContext(patch.object(waveform.TOOLS, "find_tool", return_value="ffmpeg"))
 
         def spawn(args, **kwargs):
-            self.assertIn("-nostdin", args)
             self.assertIs(kwargs["stderr"], subprocess.DEVNULL)
             self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
-            fd, = kwargs["pass_fds"]
-            self.assertEqual(args[args.index("-i") + 1], f"/dev/fd/{fd}")
-            self.assertTrue(kwargs["start_new_session"])
-            proc = _REAL_POPEN([sys.executable, "-c", program], **kwargs)
+            if os.name == "nt":
+                self.assertIn("-i", args)
+                self.assertTrue(Path(args[args.index("-i") + 1]).is_file())
+                proc = _REAL_SPAWN([sys.executable, "-c", program], **kwargs)
+            else:
+                fd, = kwargs["pass_fds"]
+                self.assertEqual(args[args.index("-i") + 1], f"/dev/fd/{fd}")
+                self.assertTrue(kwargs["start_new_session"])
+                proc = _REAL_POPEN([sys.executable, "-c", program], **kwargs)
             procs.append(proc)
             return proc
 
-        self.enterContext(patch.object(waveform.subprocess, "Popen", side_effect=spawn))
+        self.enterContext(self.spawn_patch(spawn))
         return procs
 
     def assert_code(self, code, call, **kwargs):
@@ -70,12 +87,15 @@ class TestWaveform(unittest.TestCase):
     def assert_reaped(self, proc):
         self.assertTrue(proc.stdout.closed)
         self.assertIsNotNone(proc.returncode)
-        with self.assertRaises(ChildProcessError):
-            os.waitpid(proc.pid, os.WNOHANG)
+        if os.name == "nt":
+            self.assertIsNotNone(proc.poll())
+        else:
+            with self.assertRaises(ChildProcessError):
+                os.waitpid(proc.pid, os.WNOHANG)
 
     def test_request_key_selects_canonical_path_actual_source_version_and_parameters(self):
         alias = self.root / "alias.wav"
-        alias.symlink_to(self.audio)
+        self.make_symlink(alias, self.audio)
         second = self.root / "second.wav"
         os.link(self.audio, second)
         # Creating a hard link changes ctime; capture the baseline after setup.
@@ -142,9 +162,12 @@ class TestWaveform(unittest.TestCase):
 
     def test_cache_lookup_rejects_fifo_and_oversize_file(self):
         self.wave_dir.mkdir()
-        os.mkfifo(self.cache)
-        self.assertIsNone(waveform.cached(self.request))
-        self.cache.unlink()
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(self.cache)
+            self.assertIsNone(waveform.cached(self.request))
+            self.cache.unlink()
+        else:
+            self.assertIsNone(waveform.cached(self.request))
         self.cache.write_bytes(b" " * 11)
         with patch.object(waveform, "_MAX_CACHE_BYTES", 10):
             self.assertIsNone(waveform.cached(self.request))
@@ -162,12 +185,12 @@ class TestWaveform(unittest.TestCase):
 
     def test_symlink_retargeting_invalidates_request(self):
         alias = self.root / "alias.wav"
-        alias.symlink_to(self.audio)
+        self.make_symlink(alias, self.audio)
         req = waveform.prepare(alias)
         alias.unlink()
         alternate = self.root / "alternate.wav"
         alternate.write_bytes(b"audio")
-        alias.symlink_to(alternate)
+        self.make_symlink(alias, alternate)
         with self.assertRaises(waveform.WaveformError) as caught:
             self.generate(req)
         self.assertEqual(caught.exception.code, "audio_changed")
@@ -176,8 +199,8 @@ class TestWaveform(unittest.TestCase):
     def test_nonzero_exit_empty_output_and_misaligned_sample_never_cache(self):
         for program in [_EMIT_PCM + "; raise SystemExit(1)", "pass", "import os; os.write(1, b'x')"]:
             with self.subTest(program=program), patch.object(waveform.TOOLS, "find_tool", return_value="ffmpeg"):
-                with patch.object(waveform.subprocess, "Popen", side_effect=lambda *args, **kw:
-                                  _REAL_POPEN([sys.executable, "-c", program], **kw)):
+                with self.spawn_patch(lambda *args, **kw:
+                                       _REAL_SPAWN([sys.executable, "-c", program], **kw)):
                     self.assert_code("decode_failed", self.generate)
                 self.assert_no_cache()
 
@@ -255,14 +278,14 @@ class TestWaveform(unittest.TestCase):
                 program += f"; open({str(marker)!r}, 'w').close(); import time; time.sleep(30)"
             else:
                 self.assert_reaped(seen[0])
-            proc = _REAL_POPEN([sys.executable, "-c", program], **kw)
+            proc = _REAL_SPAWN([sys.executable, "-c", program], **kw)
             seen.append(proc)
             return proc
 
         slot = threading.BoundedSemaphore(1)
         with patch.object(waveform, "_SEM", slot), \
              patch.object(waveform.TOOLS, "find_tool", return_value="ffmpeg"), \
-             patch.object(waveform.subprocess, "Popen", side_effect=spawn), \
+             self.spawn_patch(spawn), \
              ThreadPoolExecutor(max_workers=2) as pool:
             running = threading.Event()
 

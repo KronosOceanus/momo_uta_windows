@@ -26,6 +26,9 @@ RULES = {
 
 LYRICS = "momo_player.core.lyrics"
 LYRICS_CORE_HELPERS = {"cache": "momo_player.core.fsio", "sources": "momo_player.core.lrc_doc"}
+LYRICS_PLATFORM_HELPERS = {
+    "http": {"momo_player.core.platform_win.console"},
+}
 LYRICS_DEPS = {
     "audio": (),
     "normalize": (),
@@ -95,7 +98,8 @@ def lyrics_violations(path: Path, here: str, imports: list[str]) -> list[str]:
                 bad.append(f"{path}: import {mod}（超出 {layer} 的歌词模块依赖范围）")
         elif (here.startswith(LYRICS + ".")
               and (mod == "momo_player.core" or mod.startswith("momo_player.core."))
-              and mod != LYRICS_CORE_HELPERS.get(layer)):
+              and mod != LYRICS_CORE_HELPERS.get(layer)
+              and mod not in LYRICS_PLATFORM_HELPERS.get(layer, set())):
             bad.append(f"{path}: import {mod}（超出 {layer} 的核心模块依赖范围）")
     return bad
 

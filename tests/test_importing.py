@@ -1,4 +1,5 @@
 """导入配对：同一首歌同时有 .lrc 与 .nhlrc 时，优先 .nhlrc。"""
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,6 +12,37 @@ from tests import _rows as H
 
 
 class TestImportPreferNhlrc(unittest.TestCase):
+    def test_case_sensitive_path_conflict_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first, second = root / "Song.mp3", root / "song.mp3"
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            conflicts = []
+            with patch.object(importing, "_norm_path_key",
+                              side_effect=lambda value: value.lower()), \
+                 patch.object(importing, "_file_identity", side_effect=[(1, 1), (1, 2)]):
+                unique = importing._unique_paths([first, second], conflicts)
+            self.assertEqual(unique, [])
+            self.assertEqual(conflicts, [(first, second)])
+
+    def test_bom_lrc_import_and_reserved_device_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audio = root / "song.mp3"
+            lrc = root / "song.lrc"
+            audio.touch()
+            lrc.write_bytes(b"\xef\xbb\xbf" +
+                            "[00:05.00]君\n[00:10.00]花\n[00:15.00]夜\n".encode("utf-8"))
+            with patch.object(LRF, "LYRICS", root / "lyrics"), \
+                 patch.object(AUDIO, "audio_duration", return_value=60):
+                result = importing.import_paths([str(audio), str(lrc)], with_lrc=True)
+                self.assertEqual(result["added"], [str(audio)])
+                self.assertTrue(LRF.exists(audio))
+                self.assertIn("[00:05.00]君", LRF.store_path(audio).read_text(encoding="utf-8"))
+            self.assertEqual(LRF.store_name("CON", "", "a" * 40).startswith("CON_."),
+                             os.name == "nt")
+
     def test_nhlrc_wins_over_lrc(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -708,6 +708,8 @@ dist\win64\full\momo-uta-full\
 
 > helper 位置要和 `_helper_path()` 约定一致（建议 `Path(sys.executable).parent / "native" / "momo-audio.exe"`）。
 
+原生 helper 在 CMake 构建时嵌入 `packaging/windows.manifest`。M6a 的 Windows PyInstaller spec 应将同一个文件的绝对路径传给 `EXE(manifest=...)`，并从构建产物的 `RT_MANIFEST` 资源确认 `longPathAware`。
+
 ### 8.2 构建脚本（`packaging/build.ps1`）
 
 替代 `build.sh`，职责一一对应：
