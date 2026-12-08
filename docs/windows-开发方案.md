@@ -788,7 +788,7 @@ workflow_dispatch(full_validation=true):
 
 thin 的上传归档资产名保持 ASCII（`Taoge-<version>-win-x64-thin.zip`）；full validation 只验证、不上传。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
 
-> 当前 M6a 只构建 thin；full 需等 M6b 的 torch 探针与发布许可审计完成后再启用。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
+> M6a thin CI 与 M6b full 手动验证均已通过（见 hosted run 48054731382）。full validation 仅构建、验收和离线 smoke，不上传 artifact；正式公开分发仍须完成 HTDemucs 权重再分发及 FFmpeg 对应源码获取义务审查。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
 
 ### 8.6 代码签名
 
@@ -931,8 +931,8 @@ LRC 编辑
 | **M3 变速/变调/循环/事件化** | SoundTouch 接入、loop buffer、250ms current、engine/ended/error 事件、ffmpeg m4a 源 | 4.4 音频验收全过 | **L** |
 | **M4 平台工具层** | paths / fsio 锁 / waveform ffmpeg / lyrics curl / tools / 长路径 / 原子写重试 | 波形能出、歌词能搜、导入导出正常 | M |
 | **M5 系统集成** | 托盘、热键、文件对话框、单实例、关窗隐藏、退出握手、CREATE_NO_WINDOW | 9.3 的「启动/系统集成/进程」全过 | M |
-| **M6a thin 打包 + CI** | vocals 进程树与 TORCH_HOME、windows.spec（thin）、build.ps1、windows.yml（thin）、薄包验收 | Win11 本机产物通过检查并 HTTP 200；hosted 测试门禁通过；CI 已先后定位 `.venv` 假设、CMake 4 / SoundTouch 旧策略兼容，以及新策略探测在 StrictMode 下读取未初始化 `$LASTEXITCODE`，构建脚本已调整，待新提交重跑 | M |
-| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、固定 NumPy、预置 htdemucs 权重、手动 full CI 与离线 smoke | Win11 本机断网分离通过；hosted Torch probe 通过；full 打包与 thin 共用的 CMake 版本探测也受 StrictMode 问题影响，修复后待新提交重跑 | M |
+| **M6a thin 打包 + CI** | vocals 进程树与 TORCH_HOME、windows.spec（thin）、build.ps1、windows.yml（thin）、薄包验收 | Win11 本机产物通过 PE/manifest/资源/ZIP 检查并 HTTP 200；GitHub hosted run [48054731382](https://github.com/KronosOceanus/momo_uta_windows/actions/runs/48054731382)（commit `e5dbb0b`）的测试门禁、thin 构建、包校验及 artifact 上传均成功 | M |
+| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、固定 NumPy、预置 htdemucs 权重、手动 full CI 与离线 smoke | Win11 本机断网分离通过；hosted run [48054731382](https://github.com/KronosOceanus/momo_uta_windows/actions/runs/48054731382)：Torch probe、full 构建、PE/模型 SHA/ZIP 验收和离线 Demucs smoke 全通过，生成 `vocals.wav`（176,444 bytes）；full artifact 未上传。技术验收完成，公开再分发仍受 FFmpeg GPL 源码义务与 HTDemucs 权重许可审查阻挡 | M |
 
 优先级建议：M2 一有能出声的最小版本就并进来，不要等 M3 做完——**尽早验证"协议对得上"这件事**，它是整个移植的地基。M6b 的 `PyInstaller + torch` 探针可以在 M2 之后的任意空档先做，不必等到最后。
 
