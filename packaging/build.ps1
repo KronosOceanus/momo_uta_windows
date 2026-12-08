@@ -117,8 +117,9 @@ if ($env:MOMO_CMAKE_BUILD) {
         throw "MOMO_CMAKE_BUILD is not a configured CMake directory: $CMakeBuild"
     }
 } else {
-    $CMakeVersionLine = & cmake --version | Select-Object -First 1
+    $CMakeVersionOutput = & cmake --version
     if ($LASTEXITCODE -ne 0) { throw 'Unable to determine CMake version.' }
+    $CMakeVersionLine = $CMakeVersionOutput | Select-Object -First 1
     $CMakeMajorMatch = [regex]::Match($CMakeVersionLine, '(?i)cmake version\s+(\d+)')
     $CMakeConfigArgs = @()
     if ($CMakeMajorMatch.Success -and [int]$CMakeMajorMatch.Groups[1].Value -ge 4) {
