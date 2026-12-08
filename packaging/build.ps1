@@ -9,8 +9,12 @@ Set-StrictMode -Version Latest
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $Root
 $Python = Join-Path $Root '.venv\Scripts\python.exe'
-if (-not (Test-Path -LiteralPath $Python)) { throw 'Create .venv and install requirements first.' }
-$Python = (Resolve-Path $Python).Path
+if (Test-Path -LiteralPath $Python) {
+    $Python = (Resolve-Path $Python).Path
+} else {
+    $PythonCommand = Get-Command python -ErrorAction Stop
+    $Python = $PythonCommand.Source
+}
 $OutRoot = Join-Path $Root 'dist\win64'
 $VariantRoot = Join-Path $OutRoot $Variant
 $Name = "momo-uta-$Variant"

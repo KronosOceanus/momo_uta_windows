@@ -931,8 +931,8 @@ LRC 编辑
 | **M3 变速/变调/循环/事件化** | SoundTouch 接入、loop buffer、250ms current、engine/ended/error 事件、ffmpeg m4a 源 | 4.4 音频验收全过 | **L** |
 | **M4 平台工具层** | paths / fsio 锁 / waveform ffmpeg / lyrics curl / tools / 长路径 / 原子写重试 | 波形能出、歌词能搜、导入导出正常 | M |
 | **M5 系统集成** | 托盘、热键、文件对话框、单实例、关窗隐藏、退出握手、CREATE_NO_WINDOW | 9.3 的「启动/系统集成/进程」全过 | M |
-| **M6a thin 打包 + CI** | vocals 进程树与 TORCH_HOME、windows.spec（thin）、build.ps1、windows.yml（thin）、薄包验收 | Win11 本机产物通过 PE/manifest/资源/ZIP 检查并启动服务返回 HTTP 200；GitHub hosted CI / 干净 VM 验证尚未执行 | M |
-| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、固定 NumPy、预置 htdemucs 权重、手动 full CI 与离线 smoke | Win11 本机 full 包 360 MB；验收器通过，断网首次 Demucs 分离产出 vocals.wav；GitHub hosted full CI 尚未执行 | M |
+| **M6a thin 打包 + CI** | vocals 进程树与 TORCH_HOME、windows.spec（thin）、build.ps1、windows.yml（thin）、薄包验收 | Win11 本机产物通过 PE/manifest/资源/ZIP 检查并启动服务返回 HTTP 200；GitHub hosted runner 已跑测试门禁，但构建因脚本硬要求 `.venv` 失败，现改为优先 venv、否则使用 setup-python 的 `python`，待新提交重跑 | M |
+| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、固定 NumPy、预置 htdemucs 权重、手动 full CI 与离线 smoke | Win11 本机 full 包 360 MB；验收器通过，断网首次 Demucs 分离产出 vocals.wav；hosted torch probe 已通过，打包同样因 `.venv` 假设失败，修复后待重跑 | M |
 
 优先级建议：M2 一有能出声的最小版本就并进来，不要等 M3 做完——**尽早验证"协议对得上"这件事**，它是整个移植的地基。M6b 的 `PyInstaller + torch` 探针可以在 M2 之后的任意空档先做，不必等到最后。
 
