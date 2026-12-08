@@ -1,7 +1,9 @@
 """Opt-in real-device playback test; set MOMO_RUN_AUDIO_INTEGRATION=1."""
 import math
 import os
+import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -49,6 +51,110 @@ class TestWindowsAudioPlayback(unittest.TestCase):
                     audio.action({"action": "pause"})
                     resumed = audio.action({"action": "status"})
                     self.assertGreater(resumed["current"], 2.25)
+                    audio.action({"action": "seek", "seconds": 4.8})
+                    audio.action({"action": "play"})
+                    time.sleep(0.7)
+                    ended = audio.action({"action": "status"})
+                    self.assertEqual(ended["state"], "ended")
+                    self.assertTrue(ended["ended"])
+                    self.assertAlmostEqual(ended["current"], 5.0, places=2)
+                    events = audio.action({"action": "events", "epoch": loaded["ipc"]["epoch"],
+                                           "after": 0})
+                    self.assertEqual(sum(event["event"] == "ended" for event in events["events"]), 1)
+            finally:
+                audio._stop()
+
+    def test_soundtouch_transform_loop_and_clear_loop(self):
+        with tempfile.TemporaryDirectory(prefix="桃歌循环-") as directory:
+            path = os.path.join(directory, "loop.wav")
+            rate = 48000
+            with wave.open(path, "wb") as output:
+                output.setnchannels(2)
+                output.setsampwidth(2)
+                output.setframerate(rate)
+                frames = bytearray()
+                for index in range(rate * 5):
+                    sample = int(5000 * math.sin(2 * math.pi * 440 * index / rate))
+                    frames.extend(struct.pack("<hh", sample, sample))
+                output.writeframes(frames)
+
+            try:
+                with patch.object(audio.LIB, "resolve", return_value={"file": path}):
+                    loaded = audio.action({"action": "load", "src": "/audio/loop-wav"})
+                    transformed = audio.action({"action": "transform", "rate": 0.75, "key": -3})
+                    self.assertEqual(transformed["rate"], 0.75)
+                    self.assertEqual(transformed["pitch"], -300.0)
+                    looped = audio.action({"action": "loop", "start": 1.0, "end": 2.0,
+                                           "from": 1.5})
+                    self.assertTrue(looped["loop"])
+                    audio.action({"action": "play"})
+                    time.sleep(1.7)
+                    status = audio.action({"action": "status"})
+                    self.assertTrue(1.0 <= status["current"] < 2.0)
+                    events = audio.action({"action": "events", "epoch": loaded["ipc"]["epoch"],
+                                           "after": 0})
+                    self.assertFalse(events["reset"])
+                    self.assertTrue(any(event["event"] == "current" for event in events["events"]))
+                    cleared = audio.action({"action": "clear_loop"})
+                    self.assertFalse(cleared["loop"])
+                    base = cleared["current"]
+                    time.sleep(0.5)
+                    continued = audio.action({"action": "status"})
+                    self.assertGreater(continued["current"], base + 0.2)
+                    self.assertLess(continued["current"], base + 0.9)
+            finally:
+                audio._stop()
+
+    def test_ffmpeg_fallback_loads_m4a_aac_and_ogg(self):
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("requires ffmpeg on PATH")
+        with tempfile.TemporaryDirectory(prefix="桃歌格式-") as directory:
+            source = os.path.join(directory, "source.wav")
+            rate = 48000
+            with wave.open(source, "wb") as output:
+                output.setnchannels(2)
+                output.setsampwidth(2)
+                output.setframerate(rate)
+                frames = bytearray()
+                for index in range(rate * 2):
+                    sample = int(4000 * math.sin(2 * math.pi * 330 * index / rate))
+                    frames.extend(struct.pack("<hh", sample, sample))
+                output.writeframes(frames)
+
+            targets = (("track.m4a", "aac"), ("track.aac", "aac"),
+                       ("track.ogg", "libvorbis"))
+            try:
+                for name, codec in targets:
+                    path = os.path.join(directory, name)
+                    result = subprocess.run(
+                        [ffmpeg, "-y", "-v", "error", "-i", source, "-c:a", codec, path],
+                        capture_output=True, text=True, check=False)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    with patch.object(audio.LIB, "resolve", return_value={"file": path}):
+                        loaded = audio.action({"action": "load", "src": "/audio/ffmpeg-test"})
+                        self.assertTrue(loaded["engine"])
+                        self.assertGreater(loaded["duration"], 1.9)
+                        seeked = audio.action({"action": "seek", "seconds": 1.0})
+                        self.assertAlmostEqual(seeked["current"], 1.0, delta=0.02)
+                long_path = os.path.join(directory, "long-track.aac")
+                generated = subprocess.run(
+                    [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i",
+                     "sine=frequency=440:sample_rate=48000:duration=600", "-c:a", "aac", long_path],
+                    capture_output=True, text=True, check=False)
+                self.assertEqual(generated.returncode, 0, generated.stderr)
+                with patch.object(audio.LIB, "resolve", return_value={"file": long_path}):
+                    started = time.monotonic()
+                    loaded = audio.action({"action": "load", "src": "/audio/long-stream"})
+                    self.assertLess(time.monotonic() - started, 2.0)
+                    self.assertGreater(loaded["duration"], 580.0)
+                    seeked = audio.action({"action": "seek", "seconds": 300.0})
+                    self.assertAlmostEqual(seeked["current"], 300.0, delta=0.02)
+                    started = time.monotonic()
+                    looped = audio.action({"action": "loop", "start": 300.0, "end": 360.0,
+                                           "from": 320.0})
+                    self.assertLess(time.monotonic() - started, 2.0)
+                    self.assertTrue(looped["loop"])
             finally:
                 audio._stop()
 

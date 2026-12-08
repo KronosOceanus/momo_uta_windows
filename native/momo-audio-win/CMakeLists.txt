@@ -23,11 +23,21 @@ FetchContent_Declare(
     GIT_TAG 9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03
     GIT_SHALLOW FALSE
 )
-FetchContent_MakeAvailable(miniaudio nlohmann_json)
+FetchContent_Declare(
+    soundtouch
+    GIT_REPOSITORY https://codeberg.org/soundtouch/soundtouch.git
+    GIT_TAG e83424d5928ab8513d2d082779c275765dee31b9
+    GIT_SHALLOW FALSE
+)
+set(SOUNDSTRETCH OFF CACHE BOOL "" FORCE)
+set(SOUNDTOUCH_DLL OFF CACHE BOOL "" FORCE)
+set(INTEGER_SAMPLES OFF CACHE BOOL "" FORCE)
+set(OPENMP OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(miniaudio nlohmann_json soundtouch)
 
 add_executable(momo-audio main.cpp)
 target_compile_features(momo-audio PRIVATE cxx_std_17)
-target_link_libraries(momo-audio PRIVATE miniaudio nlohmann_json::nlohmann_json)
+target_link_libraries(momo-audio PRIVATE miniaudio nlohmann_json::nlohmann_json SoundTouch)
 if(MSVC)
     target_compile_options(momo-audio PRIVATE /W4 /permissive- /EHsc)
 endif()
