@@ -1,0 +1,40 @@
+cmake_minimum_required(VERSION 3.24)
+project(momo_audio_win LANGUAGES C CXX)
+
+cmake_policy(SET CMP0091 NEW)
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+
+include(FetchContent)
+set(MINIAUDIO_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(MINIAUDIO_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(MINIAUDIO_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(MINIAUDIO_NO_EXTRA_NODES ON CACHE BOOL "" FORCE)
+
+# Pin exact upstream commits so clean builds are reproducible.
+FetchContent_Declare(
+    miniaudio
+    GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+    GIT_TAG f40cf03f80cdb7e741d43e53b7e706e8c1394bcf
+    GIT_SHALLOW FALSE
+)
+FetchContent_Declare(
+    nlohmann_json
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG 9cca280a4d0ccf0c08f47a99aa71d1b0e52f8d03
+    GIT_SHALLOW FALSE
+)
+FetchContent_MakeAvailable(miniaudio nlohmann_json)
+
+add_executable(momo-audio main.cpp)
+target_compile_features(momo-audio PRIVATE cxx_std_17)
+target_link_libraries(momo-audio PRIVATE miniaudio nlohmann_json::nlohmann_json)
+if(MSVC)
+    target_compile_options(momo-audio PRIVATE /W4 /permissive- /EHsc)
+endif()
+set(MOMO_AUDIO_OUTPUT_DIR "${PROJECT_SOURCE_DIR}/../../dist/native")
+set_target_properties(momo-audio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MOMO_AUDIO_OUTPUT_DIR}")
+foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
+    set_target_properties(momo-audio PROPERTIES
+        "RUNTIME_OUTPUT_DIRECTORY_${config}" "${MOMO_AUDIO_OUTPUT_DIR}"
+    )
+endforeach()

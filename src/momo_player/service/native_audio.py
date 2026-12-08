@@ -8,6 +8,7 @@ import atexit
 import json
 import math
 import os
+import queue
 import select
 import subprocess
 import sys
@@ -61,9 +62,18 @@ class _Pending:
 
 
 @dataclass
+class _WriteRequest:
+    data: bytes
+    done: threading.Event = field(default_factory=threading.Event)
+    error: OSError | None = None
+
+
+@dataclass
 class _EventProcess:
     proc: subprocess.Popen
     stdin_lock: threading.Lock = field(default_factory=threading.Lock)
+    write_queue: queue.Queue = field(default_factory=queue.Queue)
+    writer_thread: threading.Thread | None = None
     epoch: str = field(default_factory=lambda: uuid.uuid4().hex)
     events: deque = field(default_factory=lambda: deque(maxlen=_EVENT_CAPACITY))
     high_water: int = 0
@@ -79,6 +89,13 @@ _EVENT_PROC: _EventProcess | None = None
 
 
 def _helper_path() -> Path | None:
+    if sys.platform == "win32":
+        if getattr(sys, "frozen", False):
+            p = Path(sys.executable).resolve().parent / "native" / "momo-audio.exe"
+            return p if p.is_file() else None
+        root = Path(__file__).resolve().parents[3]
+        p = root / "dist" / "native" / "momo-audio.exe"
+        return p if p.is_file() else None
     if getattr(sys, "frozen", False):
         p = Path(sys.executable).resolve().parent.parent / "Helpers" / "momo-audio"
         if p.is_file():
@@ -92,7 +109,12 @@ def _drain_stderr(p: subprocess.Popen) -> None:
     try:
         if not p.stderr:
             return
-        for line in iter(p.stderr.readline, ""):
+        while True:
+            line = p.stderr.readline()
+            if not line:
+                break
+            if isinstance(line, bytes):
+                line = line.decode("utf-8", errors="replace")
             line = line.rstrip()
             if line:
                 diag.log("native", line[:2000])
@@ -122,13 +144,24 @@ def _reap_events(generation: _EventProcess) -> None:
     # The invalidator alone reaps this process. Only the reader closes stdout.
     p = generation.proc
     try:
-        p.kill()
-    except ProcessLookupError:
+        if p.poll() is None:
+            p.kill()
+    except OSError:
         pass
-    p.wait()
+    try:
+        p.wait()
+    except OSError:
+        pass
+    if generation.writer_thread is not None:
+        generation.write_queue.put(None)
     with generation.stdin_lock:
         if p.stdin:
-            p.stdin.close()
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+    if generation.writer_thread is not None and generation.writer_thread is not threading.current_thread():
+        generation.writer_thread.join(timeout=1.0)
 
 
 def _fail_events(generation: _EventProcess, error: NativeAudioError) -> None:
@@ -262,7 +295,7 @@ def _read_events(generation: _EventProcess) -> None:
                 line = stdout.readline(_MAX_FRAME + 1)
                 if not line:
                     raise NativeAudioError("helper_dead", "原生音频 helper 已退出")
-                if len(line) > _MAX_FRAME or not line.endswith("\n"):
+                if len(line) > _MAX_FRAME or not line.endswith(b"\n" if isinstance(line, bytes) else "\n"):
                     _bad_frame()
                 _accept_frame(generation, json.loads(line))
     except NativeAudioError as error:
@@ -274,6 +307,31 @@ def _read_events(generation: _EventProcess) -> None:
         _fail_events(generation, NativeAudioError("helper_dead", "原生音频 helper 管道已关闭"))
 
 
+def _write_event_requests(generation: _EventProcess) -> None:
+    p = generation.proc
+    while True:
+        item = generation.write_queue.get()
+        if item is None:
+            return
+        try:
+            with generation.stdin_lock:
+                if not p.stdin:
+                    raise BrokenPipeError("helper stdin is closed")
+                remaining = memoryview(item.data)
+                while remaining:
+                    written = p.stdin.write(remaining)
+                    if not written:
+                        raise BrokenPipeError("helper stdin closed during write")
+                    remaining = remaining[written:]
+                p.stdin.flush()
+        except (OSError, ValueError) as e:
+            item.error = e if isinstance(e, OSError) else OSError(str(e))
+        finally:
+            item.done.set()
+        if item.error:
+            return
+
+
 def _start_events() -> _EventProcess:
     global _EVENT_PROC
     with _EVENT_LOCK:
@@ -283,27 +341,50 @@ def _start_events() -> _EventProcess:
     if not helper:
         raise NativeAudioError("helper_missing", "原生音频 helper 未构建")
     try:
-        p = subprocess.Popen(
-            [str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, encoding="utf-8", bufsize=1, close_fds=True)
+        if sys.platform == "win32":
+            p = subprocess.Popen(
+                [str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, bufsize=0, close_fds=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+        else:
+            p = subprocess.Popen(
+                [str(helper)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, encoding="utf-8", bufsize=1, close_fds=True)
     except OSError as e:
         raise NativeAudioError("helper_missing", "无法启动原生音频 helper") from e
     generation = _EventProcess(p)
-    try:
-        os.set_blocking(p.stdin.fileno(), False)
-    except OSError as e:
-        _reap_events(generation)
-        p.stdout.close()
-        p.stderr.close()
-        raise NativeAudioError("helper_missing", "原生音频 helper 管道不可用") from e
+    if sys.platform != "win32":
+        try:
+            os.set_blocking(p.stdin.fileno(), False)
+        except OSError as e:
+            _reap_events(generation)
+            p.stdout.close()
+            p.stderr.close()
+            raise NativeAudioError("helper_missing", "原生音频 helper 管道不可用") from e
     with _EVENT_LOCK:
         _EVENT_PROC = generation
-    threading.Thread(target=_drain_stderr, args=(p,), daemon=True).start()
-    threading.Thread(target=_read_events, args=(generation,), daemon=True).start()
+    if sys.platform == "win32":
+        generation.writer_thread = threading.Thread(
+            target=_write_event_requests, args=(generation,), daemon=True,
+            name="native-audio-stdin")
+        generation.writer_thread.start()
+    threading.Thread(target=_drain_stderr, args=(p,), daemon=True,
+                     name="native-audio-stderr").start()
+    threading.Thread(target=_read_events, args=(generation,), daemon=True,
+                     name="native-audio-stdout").start()
     return generation
 
 
 def _write_event_request(generation: _EventProcess, request: bytes, deadline: float) -> bool:
+    if generation.writer_thread is not None:
+        item = _WriteRequest(request)
+        generation.write_queue.put(item)
+        if not item.done.wait(max(0.0, deadline - time.monotonic())):
+            return False
+        if item.error is not None:
+            raise item.error
+        return True
+
     remaining = memoryview(request)
     with generation.stdin_lock:
         fd = generation.proc.stdin.fileno()
