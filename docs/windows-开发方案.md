@@ -931,8 +931,8 @@ LRC 编辑
 | **M3 变速/变调/循环/事件化** | SoundTouch 接入、loop buffer、250ms current、engine/ended/error 事件、ffmpeg m4a 源 | 4.4 音频验收全过 | **L** |
 | **M4 平台工具层** | paths / fsio 锁 / waveform ffmpeg / lyrics curl / tools / 长路径 / 原子写重试 | 波形能出、歌词能搜、导入导出正常 | M |
 | **M5 系统集成** | 托盘、热键、文件对话框、单实例、关窗隐藏、退出握手、CREATE_NO_WINDOW | 9.3 的「启动/系统集成/进程」全过 | M |
-| **M6a thin 打包 + CI** | vocals 进程树与 TORCH_HOME、windows.spec（thin）、build.ps1、windows.yml（thin）、薄包验收 | thin 产物在一台干净 Win11 上跑起来 | M |
-| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、预置 htdemucs 权重、ffmpeg/torch 的 CI 缓存 | full 断网首次分离成功，zip < 1 GB | M |
+| **M6a thin 打包 + CI** | vocals 进程树与 TORCH_HOME、windows.spec（thin）、build.ps1、windows.yml（thin）、薄包验收 | Win11 本机产物通过 PE/manifest/资源/ZIP 检查并启动服务返回 HTTP 200；GitHub hosted CI / 干净 VM 验证尚未执行 | M |
+| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、固定 NumPy、预置 htdemucs 权重、手动 full CI 与离线 smoke | Win11 本机 full 包 360 MB；验收器通过，断网首次 Demucs 分离产出 vocals.wav；GitHub hosted full CI 尚未执行 | M |
 
 优先级建议：M2 一有能出声的最小版本就并进来，不要等 M3 做完——**尽早验证"协议对得上"这件事**，它是整个移植的地基。M6b 的 `PyInstaller + torch` 探针可以在 M2 之后的任意空档先做，不必等到最后。
 
@@ -959,7 +959,8 @@ LRC 编辑
 ### 11.2 剩余事项（不阻塞开工，实施中逐个定）
 
 ```text
-· full 的 PyInstaller+torch 探针结果 → 若不可行，按 8.3 的兜底口径调整
+· Windows GitHub Actions（thin + 手动 full_validation）尚未在托管 runner 实际执行
+· 发布前审查 FFmpeg 9.1 GPLv3 构建的对应源码获取义务，以及 HTDemucs 预训练权重再分发授权；当前 full 包仅用于内部验证
 ```
 
 ---
