@@ -67,8 +67,23 @@ def _run_demucs() -> None:
 def _show_startup_error(exc: Exception) -> None:
     """启动失败时给用户一个可见出口；日志仍保留完整 traceback。"""
     import traceback
-    print(traceback.format_exc(), file=sys.stderr)
+    try:
+        if sys.stderr is not None:
+            print(traceback.format_exc(), file=sys.stderr)
+    except Exception:
+        pass
     detail = f"{type(exc).__name__}: {exc}"
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            from momo_yomi.paths import CACHE
+            log_path = CACHE / "app.log"
+            ctypes.windll.user32.MessageBoxW(
+                None, detail[:1200] + "\n\n日志：" + str(log_path),
+                "桃歌启动失败", 0x10)
+        except Exception:
+            pass
+        return
     try:
         from AppKit import NSAlert, NSApplication
         from momo_yomi.paths import CACHE
@@ -83,7 +98,10 @@ def _show_startup_error(exc: Exception) -> None:
 
 
 def _acquire_instance_lock(path: str | Path | None = None):
-    """拿 data/app.lock 的非阻塞排他锁；失败说明已有实例。"""
+    """拿平台单实例锁；失败说明已有实例。"""
+    if sys.platform == "win32":
+        from momo_uta_app.platform_win.instance import acquire
+        return acquire()
     try:
         import fcntl
     except ImportError:                       # pragma: no cover - macOS target
@@ -101,7 +119,15 @@ def _acquire_instance_lock(path: str | Path | None = None):
 
 
 def _already_running() -> None:
-    """短暂提示后自动消失，不要求用户点确认。"""
+    """短暂提示已运行实例。"""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                None, "桃歌已经在运行。", "桃歌", 0x40 | 0x1000)
+        except Exception:
+            pass
+        return
     try:
         from AppKit import NSAlert, NSApplication, NSModalPanelRunLoopMode
         from Foundation import NSRunLoop, NSTimer
@@ -116,7 +142,10 @@ def _already_running() -> None:
         app.activateIgnoringOtherApps_(True)
         alert.runModal()
     except Exception:
-        print("桃歌已经在运行", file=sys.stderr)
+        try:
+            print("桃歌已经在运行", file=sys.stderr)
+        except Exception:
+            pass
 
 
 def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
