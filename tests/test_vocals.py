@@ -125,6 +125,19 @@ class TestVocalCancel(unittest.TestCase):
                 self.assertEqual(vocals_mod.status("uid")["state"], "canceled")
 
 
+class TestBundledDemucsModel(unittest.TestCase):
+    def test_model_repo_argument_is_added_only_when_bundled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "models" / "htdemucs"
+            repo.mkdir(parents=True)
+            with patch.object(vocals_mod, "BUNDLE", root):
+                self.assertEqual(vocals_mod._bundled_model_repo_args(), ["--repo", str(repo)])
+            repo.rmdir()
+            with patch.object(vocals_mod, "BUNDLE", root):
+                self.assertEqual(vocals_mod._bundled_model_repo_args(), [])
+
+
 class TestVocalTimeout(unittest.TestCase):
     def test_begin_commit_callback_can_reject_before_cache_publish(self):
         from unittest.mock import Mock

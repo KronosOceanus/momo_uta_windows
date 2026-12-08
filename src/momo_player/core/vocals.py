@@ -27,7 +27,7 @@ from . import diag
 from . import fsio as FS
 from . import tools as TOOLS
 from .platform_win import console as WIN_CONSOLE
-from momo_yomi.paths import CACHE, VOCALS
+from momo_yomi.paths import BUNDLE, CACHE, VOCALS
 
 TMP_ROOT = VOCALS.parent / "tmp" / "vocals"
 MODEL = VC["model"]
@@ -332,6 +332,11 @@ def _run_process(cmd: list[str], *, timeout: float, env: dict | None = None,
                     ticket._proc = None
 
 
+def _bundled_model_repo_args() -> list[str]:
+    repo = BUNDLE / "models" / "htdemucs"
+    return ["--repo", str(repo)] if repo.is_dir() else []
+
+
 def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
     if not installed():
         raise RuntimeError("未安装 demucs（pip install demucs）")
@@ -342,8 +347,10 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
     tmp.mkdir(parents=True, exist_ok=True)
     d.mkdir(parents=True, exist_ok=True)
     try:
+        model_repo_args = _bundled_model_repo_args()
         cmd = _demucs_cmd() + ["--two-stems=vocals",
-                                "-n", MODEL, "-o", str(tmp), audio]
+                                "-n", MODEL, "-o", str(tmp),
+                                *model_repo_args, audio]
         env = dict(os.environ)
         env.setdefault("HF_ENDPOINT", VC["hf_endpoint"])   # 国内直连 HF 会卡住
         torch_home = CACHE / "torch"

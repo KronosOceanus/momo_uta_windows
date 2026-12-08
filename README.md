@@ -18,7 +18,7 @@
   <br>
   波形图 · 人声分离
   <br>
-  macOS 12+ · Apple Silicon / Intel · 完全本地运行
+  macOS 12+ · Apple Silicon / Intel · Windows 10/11 x64（便携版，需 WebView2 Runtime）
 </p>
 
 <p align="center">

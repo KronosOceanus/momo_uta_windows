@@ -2,9 +2,10 @@
 """Windows x64 onedir build; MOMO_VARIANT=thin for the first release line."""
 import os
 import re
+from importlib.metadata import distributions
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 VERSION = re.search(r'^version = "([^\"]+)"', (ROOT / "pyproject.toml").read_text("utf-8"),
@@ -36,8 +37,7 @@ datas += collect_data_files("PIL")
 
 excludes = ["tkinter", "pytest", "IPython", "AppKit", "Foundation", "PyObjCTools",
             "webview.platforms.cocoa", "webview.platforms.gtk", "webview.platforms.qt",
-            "webview.platforms.android", "torch", "torchaudio", "torchvision", "torchgen",
-            "functorch", "triton", "demucs"]
+            "webview.platforms.android", "torchvision", "functorch", "triton"]
 hiddenimports = [
     "webview.platforms.edgechromium",
     "webview.platforms.winforms",
@@ -51,6 +51,28 @@ hiddenimports = [
     "momo_yomi.annotate",
     "momo_player.core.vocals",
 ]
+binaries = []
+if VARIANT == "thin":
+    excludes += ["torch", "torchaudio", "demucs"]
+else:
+    import torch
+    torch_lib = Path(torch.__file__).resolve().parent / "lib"
+    binaries += [(str(path), "torch/lib") for path in torch_lib.glob("*.dll")]
+    datas += collect_data_files("demucs")
+    datas += [(str(ROOT / "build" / "models" / "htdemucs"), "models/htdemucs")]
+    hiddenimports += ["torch", "torchaudio", "numpy"]
+    hiddenimports += collect_submodules("demucs")
+
+for dist in distributions():
+    dist_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", dist.metadata.get("Name", "unknown"))
+    for entry in dist.files or ():
+        normalized = str(entry).replace("\\", "/")
+        leaf = normalized.rsplit("/", 1)[-1].lower()
+        if ".dist-info/" not in normalized.lower() or not leaf.startswith(("license", "copying", "notice")):
+            continue
+        source = Path(dist.locate_file(entry))
+        if source.is_file():
+            datas.append((str(source), f"licenses/third-party/{dist_name}"))
 
 analysis = Analysis(
     [str(ROOT / "src" / "momo_uta_app" / "__main__.py")],

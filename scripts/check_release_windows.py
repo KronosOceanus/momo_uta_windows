@@ -21,6 +21,10 @@ ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist" / "win64"
 MANIFEST_NS = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}"
 FFMPEG_ARCHIVE_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+HTDEMUCS_SHA256 = "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
+TORCH_VERSION = "2.7.1+cpu"
+DEMUCS_VERSION = "4.1.0"
+NUMPY_VERSION = "1.26.4"
 
 
 def project_version() -> str:
@@ -84,6 +88,28 @@ def validate_tree(root: Path, variant: str) -> None:
     result = subprocess.run([str(ffmpeg), "-version"], capture_output=True, text=True, timeout=10)
     if result.returncode or "ffmpeg version 9.1" not in result.stdout:
         raise ValueError(f"unexpected bundled ffmpeg: {result.stdout[:200]}")
+    if variant == "full":
+        model_repo = app / "_internal" / "models" / "htdemucs"
+        checkpoint = model_repo / "955717e8-8726e21a.th"
+        model_yaml = model_repo / "htdemucs.yaml"
+        if not checkpoint.is_file() or not model_yaml.is_file():
+            raise ValueError("full package is missing the local htdemucs repository")
+        if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != HTDEMUCS_SHA256:
+            raise ValueError("bundled HTDemucs checkpoint hash mismatch")
+        if "955717e8" not in model_yaml.read_text("ascii"):
+            raise ValueError("invalid local htdemucs.yaml signature")
+        if info.get("torch") != TORCH_VERSION or info.get("torchaudio") != TORCH_VERSION:
+            raise ValueError("full package Torch version mismatch")
+        if info.get("demucs") != DEMUCS_VERSION or info.get("numpy") != NUMPY_VERSION \
+                or info.get("htdemucs_sha256") != HTDEMUCS_SHA256:
+            raise ValueError("full package Demucs/NumPy/model metadata mismatch")
+        if not list((app / "_internal" / "torch" / "lib").glob("*.dll")):
+            raise ValueError("full package is missing torch/lib DLLs")
+        third_party_licenses = app / "_internal" / "licenses" / "third-party"
+        if not third_party_licenses.is_dir() or not list(third_party_licenses.glob("**/*")):
+            raise ValueError("full package is missing Python third-party licenses")
+    elif (app / "_internal" / "torch").exists():
+        raise ValueError("thin package unexpectedly contains Torch")
 
 
 def main() -> int:
@@ -102,12 +128,21 @@ def main() -> int:
             raise SystemExit(f"corrupt zip member: {broken}")
         names = set(package.namelist())
         prefix = f"momo-uta-{variant}/"
-        for relpath in (f"{prefix}momo-uta-{variant}.exe",
-                        f"{prefix}native/momo-audio.exe", f"{prefix}bin/ffmpeg.exe",
-                        f"{prefix}LICENSE", f"{prefix}THIRD_PARTY_NOTICES.md",
-                        f"{prefix}README-Windows.txt", f"{prefix}licenses/ffmpeg-buildconf.txt"):
+        required_members = [f"{prefix}momo-uta-{variant}.exe",
+                            f"{prefix}native/momo-audio.exe", f"{prefix}bin/ffmpeg.exe",
+                            f"{prefix}LICENSE", f"{prefix}THIRD_PARTY_NOTICES.md",
+                            f"{prefix}README-Windows.txt", f"{prefix}licenses/ffmpeg-buildconf.txt"]
+        if variant == "full":
+            required_members.extend([
+                f"{prefix}_internal/models/htdemucs/955717e8-8726e21a.th",
+                f"{prefix}_internal/models/htdemucs/htdemucs.yaml",
+            ])
+        for relpath in required_members:
             if relpath not in names:
                 raise SystemExit(f"missing archive member: {relpath}")
+        if variant == "full" and not any(
+                name.startswith(f"{prefix}_internal/licenses/third-party/") for name in names):
+            raise SystemExit("missing archived Python third-party licenses")
     print(f"Windows {variant} x64 package verified: {archive}")
     return 0
 

@@ -60,9 +60,21 @@ def _wait_for_shutdown(window, attempt: int, timeout: float = 5.0) -> bool | Non
 def _run_demucs() -> None:
     """full 包内 demucs 子进程入口，不启动窗口。"""
     import importlib
-    demucs_main = importlib.import_module("demucs.separate").main
-    sys.argv = ["demucs", *sys.argv[2:]]
-    demucs_main()
+    import traceback
+    from momo_yomi.paths import CACHE
+
+    try:
+        demucs_main = importlib.import_module("demucs.separate").main
+        sys.argv = ["demucs", *sys.argv[2:]]
+        demucs_main()
+    except BaseException:
+        try:
+            log_path = CACHE / "demucs-child.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_path.write_text(traceback.format_exc(), encoding="utf-8")
+        except Exception:
+            pass
+        raise
 
 
 def _show_startup_error(exc: Exception) -> None:

@@ -704,8 +704,9 @@ full 在 thin 的基础上再加两样：
 
 ```text
 dist\win64\full\momo-uta-full\
-  models\htdemucs\*.th             ← 预置权重（约 80 MB），启动时拷到 TORCH_HOME
-  _internal\torch\...              ← torch / torchaudio 运行时（1.2 GB+）
+  models\htdemucs\htdemucs.yaml  ← 本地模型清单
+  models\htdemucs\955717e8-8726e21a.th ← 固定 SHA-256 的 HTDemucs 权重
+  _internal\torch\...              ← torch / torchaudio 运行时（实测体积）
 ```
 
 > helper 位置要和 `_helper_path()` 约定一致（建议 `Path(sys.executable).parent / "native" / "momo-audio.exe"`）。
@@ -717,23 +718,23 @@ dist\win64\full\momo-uta-full\
 替代 `build.sh`，职责一一对应：
 
 ```powershell
-param([ValidateSet('thin')] $Variant = 'thin')
-# M6a 当前只出 thin；full 在 M6b PyInstaller+torch 探针完成后启用
-# 1 依赖：python -m venv .venv; pip install -e ".[windows,dev]" pyinstaller
-# 2 编译 helper：cmake -S native/momo-audio-win -B build/momo-audio-win-release -A x64
-#    （预配置 Ninja 构建可用 MOMO_CMAKE_BUILD 指向 build 目录）
-# 3 PyInstaller：python -m PyInstaller packaging/windows.spec
-#    版本资源和图标由 build.ps1 生成，Windows manifest 由 spec 嵌入
-# 4 拷 native/momo-audio.exe、固定哈希的 ffmpeg.exe、许可证和 buildconf
-# 5 tar.exe -a -c -f：Taoge-<ver>-win-x64-thin.zip（Zip64）
-# 6 写 VERSIONS.txt / SHA256SUMS.txt；check_release_windows.py 验证 PE、资源和 ZIP
+param([ValidateSet('thin','full')] $Variant = 'thin')
+# 1 基础依赖：pip install -e ".[windows,dev]" pyinstaller
+# 2 full 额外安装 pinned CPU 运行时和 Demucs：
+#   pip install torch==2.7.1+cpu torchaudio==2.7.1+cpu --index-url https://download.pytorch.org/whl/cpu
+#   pip install -e ".[vocals]"  # demucs==4.1.0
+# 3 编译 helper、下载并 SHA-256 校验 FFmpeg；full 再下载并校验 htdemucs
+# 4 PyInstaller：python -m PyInstaller packaging/windows.spec
+#   full 通过 hook + 显式 torch/lib/*.dll，带模型清单与权重到 _internal/models/htdemucs
+# 5 tar.exe -a -c -f：Taoge-<ver>-win-x64-<variant>.zip（Zip64）
+# 6 写 VERSIONS.txt / SHA256SUMS.txt；check_release_windows.py 验证 PE、资源、依赖和 ZIP
 ```
 
-M6a 当前验收产物为 `dist/win64/Taoge-1.6.12-win-x64-thin.zip`；`scripts/check_release_windows.py` 会检查 x64 PE、主程序与 helper 的 `longPathAware` RT_MANIFEST、FFmpeg 版本/哈希、web 静态资源和 ZIP 内容。Windows CI 配置为按 thin 构建并上传归档及清单；full 尚未启用。
+M6a 已验收的 thin 包为 `dist/win64/Taoge-1.6.12-win-x64-thin.zip`；验收器检查 x64 PE、主程序与 helper 的 `longPathAware` RT_MANIFEST、FFmpeg 版本/哈希、web 静态资源和 ZIP 内容。M6b 已完成 CPU Torch PyInstaller 探针；full 变体有独立手动 CI 验证，但在权重授权审查完成前不上传 artifact。
 
 必须去掉的 mac 部分：`lipo` 架构校验、`codesign`、`ditto`、`dmg.sh`、`rosetta-bin`、`fix_zip_unicode.py`（Windows 文件名全 ASCII，不需要 Unicode 补丁）。
 
-> `Compress-Archive` / `Expand-Archive` 都有已知的 2 GB 限制。thin 远低于此，full 估计 400–500 MB 也安全，但**打包一律走 tar/7z**，免得以后加东西踩坑。解压说明里也提示用户用 7-Zip 或资源管理器（Win10 1803+ 内置解压支持 Zip64）。
+> `Compress-Archive` / `Expand-Archive` 都有已知的 2 GB 限制。thin 远低于此，full 当前实测约 360 MB；**打包一律走 tar/7z**，避免后续内容增长踩坑。解压说明里也提示用户用 7-Zip 或资源管理器（Win10 1803+ 内置解压支持 Zip64）。
 
 ### 8.3 变体：thin + full 都出（已定）
 
@@ -743,7 +744,7 @@ M6a 当前验收产物为 `dist/win64/Taoge-1.6.12-win-x64-thin.zip`；`scripts/
 | 内容 | 播放器 + 歌词 + LRC 编辑 + 波形 + ffmpeg + 音频 helper | thin + torch/torchaudio + demucs + **预置 htdemucs 权重** |
 | 人声分离 | 需外部 demucs（缺失时顶部工具警告，现状行为） | 内置，**断网也能跑** |
 | 解包体积 | 约 200–250 MB | 约 1.5–1.8 GB |
-| zip 体积 | 约 70–100 MB | 约 400–500 MB（以实测为准） |
+| zip 体积 | 约 70–100 MB | 实测约 360 MB（以最终审查包为准） |
 | 构建耗时 | 5–10 分钟 | 30–60 分钟（PyInstaller 收 torch 很慢） |
 
 **交付顺序：先 thin，验证通过后再发 full。** 理由：`PyInstaller + torch` 是独立风险（DLL 收集、hook 兼容、体积），和"应用能不能跑"绑在一起会拖死首发节奏。
@@ -754,8 +755,7 @@ full 的打包要点：
 torch DLL      torch\lib\*.dll 必须显式进 binaries；不要指望 collect_all 自动搞定
 排除           torch\include / torch\test / torchgen / *.lib / *.pdb（省 200–300 MB）
 hook           确认 pyinstaller-hooks-contrib 版本含 hook-torch，否则手写 hook
-构建探针        动手前先做一次"空壳 + torch + PyInstaller"打包验证（半天）：
-               能出 exe 且 import torch 成功，再往 full 里投人工
+构建探针：`packaging/torch_probe.py` + `torch_probe.spec`，用 PyInstaller onedir 冻结后直接运行；校验 `torch==2.7.1+cpu`、`torchaudio==2.7.1+cpu` 的导入与 CPU 张量运算。full 安装另固定 `demucs==4.1.0`。
 失败兜底        若 PyInstaller+torch 打不出来：full 退回"thin + 内嵌安装脚本"，
                或只发 thin——此时应该改口径，不要硬扛
 ```
@@ -772,28 +772,21 @@ hook           确认 pyinstaller-hooks-contrib 版本含 hook-torch，否则手
 
 ### 8.5 CI（`.github/workflows/windows.yml`）
 
-```yaml
-runs-on: windows-latest
-strategy:
-  fail-fast: false
-  matrix:
-    include:
-      - {variant: thin, python: '3.12'}
-             # full 在 thin 全绿且 PyInstaller+torch 探针通过后再启用为必跑矩阵项
-steps:
-  - setup-python 3.12
-  - pip install -e ".[windows,dev]" pyinstaller
-  - full：pip install torch==<x>+cpu torchaudio==<x>+cpu demucs==4.1.0
-              --index-url https://download.pytorch.org/whl/cpu
-  - 下载并缓存 ffmpeg essentials 压缩包（钉版本 + 校验 sha256）
-  - cmake -B build\native -S native\momo-audio-win -DCMAKE_BUILD_TYPE=Release
-  - cmake --build build\native --config Release
-  - ./packaging/build.ps1 -Variant thin
-  - python scripts/check_release_windows.py
-  - upload-artifact: dist/win64/*.zip
-release job: 资产名 ASCII（Taoge-1.6.12-win-x64-thin.zip / -full.zip），
-             沿用现有的 `桃歌-` → `Taoge-` 改名约定
+```text
+push / pull_request:
+  windows-latest + Python 3.12
+  安装 .[windows,dev] + PyInstaller 6
+  运行 architecture / lint / Python / Node 检查
+  构建 thin → check_release_windows.py → 上传 ZIP 与 SHA / VERSIONS 清单
+
+workflow_dispatch(full_validation=true):
+  安装 torch==2.7.1+cpu / torchaudio==2.7.1+cpu / demucs==4.1.0 / numpy==1.26.4
+  PyInstaller 冻结并运行 torch_probe
+  构建 full → PE、模型 SHA 和 ZIP 验收 → 生成短音频 → 离线 Demucs smoke
+  暂不上传 full artifact：等待 HTDemucs 权重再分发条款审查
 ```
+
+thin 的上传归档资产名保持 ASCII（`Taoge-<version>-win-x64-thin.zip`）；full validation 只验证、不上传。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
 
 > 当前 M6a 只构建 thin；full 需等 M6b 的 torch 探针与发布许可审计完成后再启用。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
 
@@ -818,8 +811,9 @@ release job: 资产名 ASCII（Taoge-1.6.12-win-x64-thin.zip / -full.zip），
 | pythonnet | 3.0.x | **Windows 必需**，pyproject 里按平台条件加 |
 | PyInstaller | 6.x | full 需要含 hook-torch 的 hooks-contrib |
 | torch / torchaudio | 2.7.1+cpu | 只有 full 装；两个库版本必须一致 |
-| demucs | 4.1.0 | 与 mac arm64 一致 |
-| ffmpeg | essentials 静态构建 | 钉版本 + 校验 sha256，两个变体都带 |
+| demucs | 4.1.0 | 与 mac arm64 一致；full 使用本地 htdemucs repo |
+| NumPy | 1.26.4 | Demucs audio.py 实际导入，显式固定 |
+| ffmpeg | 9.1 essentials 静态构建 | 固定来源、校验 sha256，两个变体都带 |
 | miniaudio | 0.11.x | C++ 单头文件 |
 | SoundTouch | 2.3.3 | 静态链接 |
 | nlohmann/json | 3.11.x | C++ 单头文件 |
