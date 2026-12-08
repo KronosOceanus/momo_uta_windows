@@ -717,20 +717,19 @@ dist\win64\full\momo-uta-full\
 替代 `build.sh`，职责一一对应：
 
 ```powershell
-param([ValidateSet('thin','full')] $Variant = 'thin')
-# 1 依赖：python -m venv .venv; pip install -e ".[windows]" pyinstaller
-#    （开发/测试可额外安装 -e ".[dev]"）
-#    full 额外：pip install torch==<x>+cpu torchaudio==<x>+cpu demucs==4.1.0
-#              --index-url https://download.pytorch.org/whl/cpu
-# 2 编译 helper：cmake --build native/momo-audio-win（输出 momo-audio.exe）
-# 3 PyInstaller：pyinstaller --clean --noconfirm packaging/windows.spec
-#    （MOMO_VARIANT 环境变量控制 spec 内分支，与 mac 的 MOMO_VARIANT 一致）
-# 4 拷 native/momo-audio.exe、bin/ffmpeg.exe；full 再拷 models\htdemucs
-# 5 打 zip：Taoge-<ver>-win-x64-<variant>.zip
-#    thin 用 Compress-Archive 即可
-#    full 用 tar -a -c -f（bsdtar，支持 Zip64）或 7z，避开 2 GB 上限
-# 6 写 sha256：Get-FileHash → dist\VERSIONS.txt
+param([ValidateSet('thin')] $Variant = 'thin')
+# M6a 当前只出 thin；full 在 M6b PyInstaller+torch 探针完成后启用
+# 1 依赖：python -m venv .venv; pip install -e ".[windows,dev]" pyinstaller
+# 2 编译 helper：cmake -S native/momo-audio-win -B build/momo-audio-win-release -A x64
+#    （预配置 Ninja 构建可用 MOMO_CMAKE_BUILD 指向 build 目录）
+# 3 PyInstaller：python -m PyInstaller packaging/windows.spec
+#    版本资源和图标由 build.ps1 生成，Windows manifest 由 spec 嵌入
+# 4 拷 native/momo-audio.exe、固定哈希的 ffmpeg.exe、许可证和 buildconf
+# 5 tar.exe -a -c -f：Taoge-<ver>-win-x64-thin.zip（Zip64）
+# 6 写 VERSIONS.txt / SHA256SUMS.txt；check_release_windows.py 验证 PE、资源和 ZIP
 ```
+
+M6a 当前验收产物为 `dist/win64/Taoge-1.6.12-win-x64-thin.zip`；`scripts/check_release_windows.py` 会检查 x64 PE、主程序与 helper 的 `longPathAware` RT_MANIFEST、FFmpeg 版本/哈希、web 静态资源和 ZIP 内容。Windows CI 配置为按 thin 构建并上传归档及清单；full 尚未启用。
 
 必须去掉的 mac 部分：`lipo` 架构校验、`codesign`、`ditto`、`dmg.sh`、`rosetta-bin`、`fix_zip_unicode.py`（Windows 文件名全 ASCII，不需要 Unicode 补丁）。
 
@@ -783,19 +782,20 @@ strategy:
              # full 在 thin 全绿且 PyInstaller+torch 探针通过后再启用为必跑矩阵项
 steps:
   - setup-python 3.12
-  - pip install -e . pyinstaller
+  - pip install -e ".[windows,dev]" pyinstaller
   - full：pip install torch==<x>+cpu torchaudio==<x>+cpu demucs==4.1.0
               --index-url https://download.pytorch.org/whl/cpu
   - 下载并缓存 ffmpeg essentials 压缩包（钉版本 + 校验 sha256）
   - cmake -B build\native -S native\momo-audio-win -DCMAKE_BUILD_TYPE=Release
   - cmake --build build\native --config Release
-  - ./packaging/build.ps1 <variant>
+  - ./packaging/build.ps1 -Variant thin
+  - python scripts/check_release_windows.py
   - upload-artifact: dist/win64/*.zip
 release job: 资产名 ASCII（Taoge-1.6.12-win-x64-thin.zip / -full.zip），
              沿用现有的 `桃歌-` → `Taoge-` 改名约定
 ```
 
-> full 的 CI 依赖缓存（torch wheel 约 200 MB、ffmpeg 约 30 MB）建议用 `actions/cache`，否则每次构建都要重下。release 单个资产上限 2 GB，full 目前安全。
+> 当前 M6a 只构建 thin；full 需等 M6b 的 torch 探针与发布许可审计完成后再启用。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
 
 ### 8.6 代码签名
 

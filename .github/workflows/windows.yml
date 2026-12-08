@@ -1,0 +1,52 @@
+name: Windows thin
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  thin:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - uses: actions/cache@v4
+        with:
+          path: build/ffmpeg-9.1-essentials_build.zip
+          key: ffmpeg-gyan-n9.1-essentials-b9bbbb3acece000c
+      - name: Install application and build dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[windows,dev]" "pyinstaller>=6,<7"
+      - name: Run architecture, lint, and test gates
+        shell: pwsh
+        run: |
+          python scripts/check_arch.py
+          python scripts/check_js.py
+          python -m pyflakes src scripts tests
+          python -m unittest discover -s tests
+          node --experimental-vm-modules --test tests/*.test.cjs
+      - name: Build thin package
+        shell: pwsh
+        run: ./packaging/build.ps1 -Variant thin
+      - name: Verify Windows package
+        shell: pwsh
+        env:
+          MOMO_VARIANT: thin
+        run: python scripts/check_release_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: momo-uta-win-x64-thin
+          path: |
+            dist/win64/Taoge-*-win-x64-thin.zip
+            dist/win64/SHA256SUMS.txt
+            dist/win64/VERSIONS.txt
+          if-no-files-found: error
+          retention-days: 14
