@@ -26,6 +26,7 @@ class NativeAudioBridgeTest(unittest.TestCase):
         self.assertEqual(cm.exception.kind, "helper_missing")
 
 
+    @unittest.skipIf(os.name == "nt", "POSIX helper fixture; replace with Windows fake-helper protocol test")
     def test_helper_stderr_is_drained_to_diag(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = Path(tmp) / "helper"
@@ -70,6 +71,7 @@ for line in sys.stdin:
         self.assertIn("未知", result["error"])
 
 
+@unittest.skipIf(os.name == "nt", "POSIX-only helper process and pipe fixture; Windows protocol coverage is added in M2")
 class NativeAudioEventsBridgeTest(unittest.TestCase):
     def setUp(self):
         AUDIO._stop()

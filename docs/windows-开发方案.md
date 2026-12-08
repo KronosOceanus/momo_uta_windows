@@ -839,8 +839,9 @@ torch / torchaudio / demucs 继续放 optional-dependencies(vocals)，
 
 | 结论 | 测试文件 |
 |---|---|
-| 直接可跑 | 绝大多数：annotate / annotation / lyrics / nhlrc / lrc_* / library* / playlists / importing / jobs / waveform / fingerprint / http / ui_smoke / v2_* |
-| 需要 win 分支或跳过 | `test_single_instance.py`（fcntl）、`test_hotkeys.py`（Carbon）、`test_native_audio_swift.py`（Swift 源码静态检查）、`test_fsio.py`（锁语义）、`test_tools.py`（mac 路径） |
+| 直接可跑 | 绝大多数：annotate / annotation / lyrics / nhlrc / lrc_* / library* / playlists / importing / jobs / fingerprint / http / ui_smoke / v2_*；waveform 纯数据逻辑待拆出独立测试 |
+| 需要 win 分支或跳过 | `test_single_instance.py`（fcntl）、`test_hotkeys.py`（Carbon）、`test_native_audio_swift.py`（Swift 源码静态检查）、`test_fsio.py`（锁语义）、`test_tools.py`（mac 路径）；`test_http_static.py` 的 symlink 用例若报 WinError 1314 则按权限跳过 |
+| 按里程碑临时跳过 | `test_native_audio.py` 的 helper 子进程用例 / `test_native_audio_events_http.py`（M2 后以 Windows fake helper 替换）；`test_waveform_cache.py` 和 waveform HTTP 集成（M4 后恢复）；`test_vocals.py` 的 POSIX process-group 用例（M6 后恢复） |
 | 前端（node） | `audio_engine.test.cjs` 等 11 个 `.cjs` 全部可跑（纯 VM 测试，与 OS 无关） |
 
 策略：**不改测试语义，加 skip/parametrize**。

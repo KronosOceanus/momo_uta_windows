@@ -20,6 +20,7 @@ _SAMPLE = struct.pack("<hhhhhhh", -32768, 16384, 0, 32767, -8192, 8192, 4096)
 _EMIT_PCM = f"import os; os.write(1, {_SAMPLE!r})"
 
 
+@unittest.skipIf(os.name == "nt", "POSIX waveform process/cache fixture; re-enable after Windows M4 port")
 class TestWaveform(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))

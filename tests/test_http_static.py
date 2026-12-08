@@ -32,7 +32,12 @@ class TestStaticBoundary(unittest.TestCase):
             outside = root.parent / "outside-secret.txt"
             outside.write_text("secret", encoding="utf-8")
             try:
-                (root / "link.txt").symlink_to(outside)
+                try:
+                    (root / "link.txt").symlink_to(outside)
+                except OSError as exc:
+                    if getattr(exc, "winerror", None) == 1314:
+                        self.skipTest("当前 Windows 用户没有创建符号链接的权限")
+                    raise
                 with patch.object(static, "STATIC", root):
                     self.assertIsNone(static.static_file("/static/link.txt"))
             finally:

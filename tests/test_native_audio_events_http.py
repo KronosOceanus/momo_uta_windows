@@ -14,6 +14,7 @@ from momo_player.http.server import make_server
 from momo_player.service import native_audio as AUDIO
 
 
+@unittest.skipIf(sys.platform == "win32", "Windows native audio helper bridge is implemented in M2")
 class NativeAudioEventsHTTPTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

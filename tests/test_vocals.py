@@ -1,6 +1,7 @@
 """人声分离：VAD 统计与缓存路径（不跑 demucs 本体）。"""
 import array
 import math
+import sys
 import tempfile
 import unittest
 import wave
@@ -189,6 +190,7 @@ class TestVocalTimeout(unittest.TestCase):
             self.assertIn("超时", str(cm.exception))
             self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
 
+    @unittest.skipUnless(sys.platform == "darwin", "POSIX process-group test; Windows process-tree coverage is added in M6")
     def test_timeout_kills_child_process_group(self):
         import subprocess
         import sys
