@@ -961,8 +961,10 @@ LRC 编辑
 ### 11.2 剩余事项（不阻塞开工，实施中逐个定）
 
 ```text
-· Windows GitHub Actions（thin + 手动 full_validation）尚未在托管 runner 实际执行
-· 发布前审查 FFmpeg 9.1 GPLv3 构建的对应源码获取义务，以及 HTDemucs 预训练权重再分发授权；当前 full 包仅用于内部验证
+· hosted 验收已执行：run 48054731382 的 thin + full-validation 均成功；最新 docs 提交 run 48057175365 的 thin 也成功。
+· 2026-12-09 在当前 Windows 11 Home 主机重新运行 scripts/check_release_windows.py：thin/full ZIP、PE manifest、FFmpeg、模型哈希和包元数据检查均通过。此机未检测到 Hyper-V/Windows Sandbox/VMware/VirtualBox，不能作为干净 VM 验收环境。
+· 9.3 的桌面交互验收尚未完成：需在独立干净 Windows 11 VM/机器逐项检查启动、WebView2、播放与歌词/LRC、系统集成、断网 full 分离及退出进程回收。当前用户环境已有 momo-uta full 实例运行；本轮为避免干扰现有实例，没有强行再启动 thin/重置数据。
+· 发布前审查：FFmpeg 9.1 所用 Gyan 构建的准确 configure/source provenance 与对应源码交付路径；固定 HTDemucs 权重的权利方再分发授权。未获得确认前 full 仅内部验证，不发布。
 ```
 
 ---
