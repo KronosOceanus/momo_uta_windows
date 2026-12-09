@@ -41,7 +41,6 @@ CONFIGURE=(
   --disable-doc
   --disable-debug
   --disable-avdevice
-  --disable-postproc
   --enable-swresample
   --enable-protocol=file,pipe
   --enable-demuxer=aac,flac,mov,mp3,ogg,wav
