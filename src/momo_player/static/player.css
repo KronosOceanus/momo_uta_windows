@@ -1,5 +1,6 @@
 :root,
 [data-theme="dark"]{
+  color-scheme:dark;
   --bg:#0f1115;--bg-soft:#12161b;--panel:#171b21;--panel-2:#1b2129;
   --input:#0f1318;--input-2:#14181e;
   --hover:#171c23;--menu-hover:#252c35;--selected:#182430;--selected-strong:#1b232d;--active:#20323d;
@@ -14,6 +15,7 @@
   --a:var(--accent);--c:var(--amber);--dim:var(--muted);
 }
 [data-theme="light"]{
+  color-scheme:light;
   --bg:#f4f2ed;--bg-soft:#f8f7f3;--panel:#fffefa;--panel-2:#f1efe9;
   --input:#fffefa;--input-2:#f6f4ee;
   --hover:#ece9e1;--menu-hover:#e6e3da;--selected:#e4f0e9;--selected-strong:#e9f4ed;--active:#dceee5;
@@ -28,6 +30,12 @@
   --a:var(--accent);--c:var(--amber);--dim:var(--muted);
 }
 *{box-sizing:border-box}
+*{scrollbar-color:var(--muted-2) var(--bg-soft);scrollbar-width:thin}
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-track{background:var(--bg-soft)}
+*::-webkit-scrollbar-thumb{background:var(--muted-2);border:2px solid var(--bg-soft);border-radius:8px}
+*::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+input[type="range"]{accent-color:var(--a)}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;display:flex;height:100vh}
 aside{width:270px;border-right:1px solid var(--line);overflow:hidden;flex:0 0 270px;display:flex;flex-direction:column;min-height:0}
 #list{flex:1;min-height:0;overflow:auto}
@@ -75,12 +83,12 @@ main{flex:1;display:flex;flex-direction:column;min-width:0}
 .bar2 .song1,.bar2 .song2,.bar2 .song3{grid-row:2;justify-self:start}
 .bar2 .pickpair{justify-self:end;grid-column:5;grid-row:2;display:flex;gap:6px;align-items:center}
 .bar2 .valpick{min-width:4.8em;text-align:center;padding:5px 10px;font-variant-numeric:tabular-nums}
-.valmenu{position:fixed;z-index:10000;min-width:0;max-height:220px;overflow:auto;
+.valmenu{position:fixed;z-index:10000;min-width:0;max-width:calc(100vw - 16px);max-height:min(220px,calc(100vh - 16px));overflow:auto;
   box-sizing:border-box;
   padding:4px;border:1px solid var(--line-strong);border-radius:9px;background:var(--panel);
   box-shadow:0 8px 24px rgba(0,0,0,.22)}
 .valmenu button{display:block;width:100%;border:0;background:none;color:var(--fg-2);
-  text-align:center;padding:6px 10px;border-radius:6px;font:inherit;font-size:13px;
+  box-sizing:border-box;white-space:nowrap;text-align:center;padding:6px 10px;border-radius:6px;font:inherit;font-size:13px;
   cursor:pointer;font-variant-numeric:tabular-nums}
 .valmenu button:hover{background:var(--hover);color:var(--a)}
 .valmenu button.on{background:var(--active);color:var(--a)}

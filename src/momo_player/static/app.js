@@ -210,6 +210,7 @@ const viewWorkflows = createViewWorkflows({
 const saveWorkflows = createSaveWorkflows({
   viewMode: lyrics.mode, flushDraft: editorSession.flushLrc, isDirty: editor.isDirty,
   hasConflict: editor.hasConflict, saveOpen: library.saveOpen,
+  stopPlayback: () => audio.pause(),
 });
 
 let booted = false;

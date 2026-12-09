@@ -131,15 +131,29 @@ export function createPlayerView({document, viewport, editorHasSelection, paintR
     document.body.appendChild(menu);
     valueMenu=menu;
     const rect=anchor.getBoundingClientRect();
-    const w=rect.width;
-    const h=menu.offsetHeight || 220;
-    menu.style.width=Math.round(w)+'px';
     const {width, height}=viewport();
-    let top=rect.top-h-6;
-    if(top<8) top=Math.min(height-h-8, rect.bottom+6);
-    const left=Math.max(8, Math.min(rect.left, width-w-8));
+    const maxWidth=Math.max(1,width-16);
+    menu.style.width='max-content';
+    menu.style.minWidth=Math.min(rect.width,maxWidth)+'px';
+    menu.style.maxWidth=maxWidth+'px';
+    const measuredWidth=menu.getBoundingClientRect?.().width || menu.offsetWidth || rect.width;
+    const w=Math.min(Math.max(rect.width,measuredWidth),maxWidth);
+    menu.style.width=Math.round(w)+'px';
+    let h=menu.getBoundingClientRect?.().height || menu.offsetHeight || 220;
+    const above=Math.max(0,rect.top-14);
+    const below=Math.max(0,height-rect.bottom-14);
+    if(h>above && h>below){
+      menu.style.maxHeight=Math.max(40,Math.max(above,below)-6)+'px';
+      h=menu.getBoundingClientRect?.().height || menu.clientHeight || h;
+    }
+    let top;
+    if(h<=above) top=rect.top-h-6;
+    else if(h<=below) top=rect.bottom+6;
+    else if(above>=below) top=Math.max(8,rect.top-h-6);
+    else top=Math.min(height-h-8,rect.bottom+6);
+    const left=Math.max(8,Math.min(rect.left,width-w-8));
     menu.style.left=left+'px';
-    menu.style.top=Math.max(8, top)+'px';
+    menu.style.top=Math.max(8,top)+'px';
     // 当前项垂直居中；列表顶部/底部自然贴边。
     if(selected){
       const offset=selected.offsetTop - (menu.clientHeight - selected.offsetHeight)/2;

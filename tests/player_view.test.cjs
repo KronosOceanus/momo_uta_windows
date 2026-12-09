@@ -223,6 +223,9 @@ test('play mode and value menu controls invoke the existing player commands', as
   player.openSpeedPicker();
   const [speedMenu] = body.children;
   assert.equal(speedMenu.className, 'valmenu');
+  assert.equal(speedMenu.style.width, '80px');
+  assert.equal(speedMenu.style.minWidth, '80px');
+  assert.equal(speedMenu.style.maxWidth, '284px');
   assert.equal(speedMenu.style.left, '212px');
   assert.equal(speedMenu.style.top, '64px');
   assert.equal(speedMenu.children.find(b => b.classList.contains('on')).textContent, '1.0×');

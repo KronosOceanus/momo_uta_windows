@@ -575,11 +575,18 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
         except Exception as e:
             diag.log("update", f"菜单检查更新失败: {e}")
 
+    def show_about():
+        if sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(
+                None, f"桃歌 v{__version__}", "应用信息", 0x40)
+
     window_actions["update"] = check_update_menu
     try:
         if sys.platform == "win32":
             webview.start(gui="edgechromium", menu=[
-                Menu("桃歌", [MenuAction("检查更新…", check_update_menu),
+                Menu("应用信息", [MenuAction(f"关于 桃歌 v{__version__}", show_about),
+                                MenuAction("检查更新…", check_update_menu),
                                MenuAction("显示窗口", show_window),
                                MenuAction("退出", request_quit)]),
             ])

@@ -132,7 +132,6 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     if(WAVE_COLORS) return WAVE_COLORS;
     WAVE_COLORS={
       fill: ui.themeColor('--wave-fill','#4a7f6b'),
-      amber: ui.themeColor('--amber','#c8843f'),
       play: ui.themeColor('--accent-soft','#7fbfa6'),
     };
     return WAVE_COLORS;
@@ -173,18 +172,6 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
       scx.lineTo(x+0.5, mid-mn*mid*0.95);
     }
     scx.stroke();
-    scx.strokeStyle=colors.amber; scx.globalAlpha=.62;
-    scx.lineWidth=1; scx.beginPath();
-    const rowOffset=view.offset();
-    for(const time of view.rowTimes()){
-      if(time==null) continue;
-      const lt=time+rowOffset;
-      if(lt<rangeStart || lt>rangeEnd) continue;
-      const lx=Math.round((lt-rangeStart)/perPx)+0.5;
-      scx.moveTo(lx,0); scx.lineTo(lx,h);
-    }
-    scx.stroke();
-    scx.globalAlpha=1;
     WAVE_RANGE={start:rangeStart, end:rangeEnd, span:rangeSpan, viewSpan:v.span};
     return true;
   }

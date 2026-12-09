@@ -80,12 +80,13 @@ export function createViewWorkflows({
   return {switchViewedSong, resetReading, returnToPlaying, isLoadTransitioning};
 }
 
-export function createSaveWorkflows({viewMode, flushDraft, isDirty, hasConflict, saveOpen}) {
+export function createSaveWorkflows({viewMode, flushDraft, isDirty, hasConflict, saveOpen, stopPlayback = () => {}}) {
   async function prepareShutdown() {
     try {
       if (viewMode() === 'lrc' && !await flushDraft()) return false;
       if (isDirty()) return false;
       await saveOpen();
+      await stopPlayback();
       return true;
     } catch (_) {
       return false;

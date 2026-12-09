@@ -439,6 +439,7 @@ private:
         stretcher.setTempo(1.0);
         stretcher.setPitchSemiTones(0.0);
         bool flushed = false;
+        bool stretcherActive = false;
         std::vector<float> loopPcm;
         ma_uint64 loopStartFrame = 0, loopEndFrame = 0, sourceFrame = 0, loopFromFrame = 0;
         bool looping = false;
@@ -452,7 +453,9 @@ private:
             stretcher.setTempo(rate);
             stretcher.setPitchSemiTones(pitch);
             flushed = false;
-            const int latency = stretcher.getSetting(SETTING_INITIAL_LATENCY);
+            // Unity-speed, original-pitch playback should not pass through time-stretch DSP.
+            stretcherActive = std::abs(rate - 1.0) > 1e-9 || std::abs(pitch) > 1e-9;
+            const int latency = stretcherActive ? stretcher.getSetting(SETTING_INITIAL_LATENCY) : 0;
             dspLatencyFrames_.store(latency > 0 ? static_cast<std::uint64_t>(latency) : 0,
                                     std::memory_order_release);
         };
@@ -633,42 +636,80 @@ private:
 
             if (initialized && !decoderEof_.load(std::memory_order_acquire) &&
                 ring_.writableFrames() >= kChunkFrames) {
-                const auto available = stretcher.numSamples();
-                if (available > 0) {
-                    const auto maxFrames = static_cast<ma_uint32>(processed.size() / kChannels);
-                    const auto frames = stretcher.receiveSamples(processed.data(),
-                                                                  std::min<ma_uint32>(available, maxFrames));
-                    if (frames > 0) ring_.write(processed.data(), frames);
-                } else if (!flushed) {
+                if (!stretcherActive) {
                     if (looping) {
                         if (sourceFrame >= loopEndFrame) sourceFrame = loopStartFrame;
                         const auto offset = sourceFrame - loopStartFrame;
                         const auto count = std::min<ma_uint64>(kChunkFrames, loopEndFrame - sourceFrame);
-                        stretcher.putSamples(loopPcm.data() + static_cast<std::size_t>(offset) * kChannels,
-                                             static_cast<ma_uint32>(count));
-                        sourceFrame += count;
+                        const auto written = ring_.write(
+                            loopPcm.data() + static_cast<std::size_t>(offset) * kChannels,
+                            static_cast<std::size_t>(count));
+                        sourceFrame += written;
                     } else {
                         ma_uint64 framesRead = 0;
                         ma_result readResult = MA_SUCCESS;
                         if (usingFfmpeg) {
                             ma_uint32 read32 = 0;
-                            if (!ffmpegStream.read(scratch.data(), kChunkFrames, read32, decoderStopping_)) readResult = MA_ERROR;
+                            if (!ffmpegStream.read(scratch.data(), static_cast<ma_uint32>(kChunkFrames),
+                                                   read32, decoderStopping_)) readResult = MA_ERROR;
                             framesRead = read32;
                         } else {
                             readResult = ma_decoder_read_pcm_frames(
-                                &decoder, scratch.data(), kChunkFrames, &framesRead);
+                                &decoder, scratch.data(), static_cast<ma_uint64>(kChunkFrames), &framesRead);
+                        }
+                        if (framesRead > 0) {
+                            const auto written = ring_.write(scratch.data(), static_cast<std::size_t>(framesRead));
+                            sourceFrame += written;
                         }
                         if (readResult != MA_SUCCESS || framesRead == 0) {
-                            stretcher.flush();
-                            flushed = true;
+                            decoderEof_.store(true, std::memory_order_release);
                             if (readResult != MA_SUCCESS) std::fputs("native audio decoder read failed\n", stderr);
-                        } else {
-                            sourceFrame += framesRead;
-                            stretcher.putSamples(scratch.data(), static_cast<ma_uint32>(framesRead));
                         }
                     }
                 } else {
-                    decoderEof_.store(true, std::memory_order_release);
+                    const auto writable = ring_.writableFrames();
+                    const auto available = stretcher.numSamples();
+                    if (available > 0) {
+                        const auto maxFrames = static_cast<ma_uint32>(processed.size() / kChannels);
+                        // Do not remove SoundTouch samples unless the ring can hold them all.
+                        const auto frames = stretcher.receiveSamples(processed.data(),
+                            std::min<ma_uint32>({available, maxFrames, static_cast<ma_uint32>(writable)}));
+                        if (frames > 0) {
+                            const auto written = ring_.write(processed.data(), frames);
+                            if (written != frames) std::fputs("native audio ring write mismatch\n", stderr);
+                        }
+                    } else if (!flushed) {
+                        if (looping) {
+                            if (sourceFrame >= loopEndFrame) sourceFrame = loopStartFrame;
+                            const auto offset = sourceFrame - loopStartFrame;
+                            const auto count = std::min<ma_uint64>(kChunkFrames, loopEndFrame - sourceFrame);
+                            stretcher.putSamples(loopPcm.data() + static_cast<std::size_t>(offset) * kChannels,
+                                                 static_cast<ma_uint32>(count));
+                            sourceFrame += count;
+                        } else {
+                            ma_uint64 framesRead = 0;
+                            ma_result readResult = MA_SUCCESS;
+                            if (usingFfmpeg) {
+                                ma_uint32 read32 = 0;
+                                if (!ffmpegStream.read(scratch.data(), static_cast<ma_uint32>(kChunkFrames),
+                                                       read32, decoderStopping_)) readResult = MA_ERROR;
+                                framesRead = read32;
+                            } else {
+                                readResult = ma_decoder_read_pcm_frames(
+                                    &decoder, scratch.data(), static_cast<ma_uint64>(kChunkFrames), &framesRead);
+                            }
+                            if (readResult != MA_SUCCESS || framesRead == 0) {
+                                stretcher.flush();
+                                flushed = true;
+                                if (readResult != MA_SUCCESS) std::fputs("native audio decoder read failed\n", stderr);
+                            } else {
+                                sourceFrame += framesRead;
+                                stretcher.putSamples(scratch.data(), static_cast<ma_uint32>(framesRead));
+                            }
+                        }
+                    } else {
+                        decoderEof_.store(true, std::memory_order_release);
+                    }
                 }
             }
         }
