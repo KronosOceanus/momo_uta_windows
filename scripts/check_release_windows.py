@@ -20,11 +20,7 @@ except ImportError as exc:  # PyInstaller installs pefile as a dependency.
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist" / "win64"
 MANIFEST_NS = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}"
-FFMPEG_VERSION = "9.1"
-FFMPEG_SOURCE_SHA256 = "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
-FORBIDDEN_FFMPEG_FLAGS = ("--enable-libx264", "--enable-libx265", "--enable-libxvid",
-                          "--enable-gnutls", "--enable-libzimg", "--enable-libass",
-                          "--enable-libvpx", "--enable-libaom", "--enable-libopus")
+FFMPEG_ARCHIVE_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
 UMXHQ_SHA256 = "b62c91cedbc7a066f1778ead5b5cecb377aa3a46a31af1cce7c5c8769339d083"
 TORCH_VERSION = "2.7.1+cpu"
 OPENUNMIX_VERSION = "1.3.0"
@@ -84,23 +80,14 @@ def validate_tree(root: Path, variant: str) -> None:
     info = json.loads((app / "BUILD-INFO.json").read_text("utf-8-sig"))
     if info.get("version") != version or info.get("variant") != variant:
         raise ValueError("build metadata version/variant mismatch")
-    if info.get("ffmpeg_source_sha256") != FFMPEG_SOURCE_SHA256:
-        raise ValueError("FFmpeg source provenance hash mismatch")
+    if info.get("ffmpeg_archive_sha256") != FFMPEG_ARCHIVE_SHA256:
+        raise ValueError("FFmpeg archive provenance hash mismatch")
     binary_hash = hashlib.sha256(ffmpeg.read_bytes()).hexdigest()
     if info.get("ffmpeg_binary_sha256") != binary_hash:
         raise ValueError("bundled FFmpeg binary hash mismatch")
-    result = subprocess.run([str(ffmpeg), "-hide_banner", "-version"],
-                            capture_output=True, text=True, timeout=10)
-    if result.returncode or f"ffmpeg version {FFMPEG_VERSION}" not in result.stdout:
+    result = subprocess.run([str(ffmpeg), "-version"], capture_output=True, text=True, timeout=10)
+    if result.returncode or "ffmpeg version 9.1" not in result.stdout:
         raise ValueError(f"unexpected bundled ffmpeg: {result.stdout[:200]}")
-    configure = next((line.strip() for line in result.stdout.splitlines()
-                      if line.strip().startswith("configuration:")), "")
-    offenders = [flag for flag in FORBIDDEN_FFMPEG_FLAGS if flag in configure]
-    if offenders:
-        raise ValueError("bundled FFmpeg links third-party libraries: " + ", ".join(offenders))
-    buildconf = (app / "licenses" / "ffmpeg-buildconf.txt").read_text("utf-8", errors="replace")
-    if FFMPEG_SOURCE_SHA256 not in buildconf:
-        raise ValueError("ffmpeg-buildconf.txt does not record the pinned source tarball")
     if variant == "full":
         model = app / "_internal" / "models" / "umxhq" / "vocals-b62c91ce.pth"
         if not model.is_file():

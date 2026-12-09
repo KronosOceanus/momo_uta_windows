@@ -19,10 +19,9 @@ $OutRoot = Join-Path $Root 'dist\win64'
 $VariantRoot = Join-Path $OutRoot $Variant
 $Name = "momo-uta-$Variant"
 $AppDir = Join-Path $VariantRoot $Name
-$FfmpegVersionPin = '9.1'
-$FfmpegSourceUrl = 'https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz'
-$FfmpegSourceSha256 = '1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
-$FfmpegLocal = if ($env:MOMO_FFMPEG) { $env:MOMO_FFMPEG } else { Join-Path $Root 'build\ffmpeg-minimal\ffmpeg.exe' }
+$FfmpegZip = Join-Path $Root 'build\ffmpeg-9.1-essentials_build.zip'
+$FfmpegUrl = 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
+$FfmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 $TorchVersion = '2.7.1+cpu'
 $OpenUnmixVersion = '1.3.0'
 $NumpyVersion = '1.26.4'
@@ -60,24 +59,28 @@ VSVersionInfo(
 "@
 Set-Content -LiteralPath $VersionFile -Value $VersionResource -Encoding utf8
 
-if (-not (Test-Path -LiteralPath $FfmpegLocal)) {
-    throw "Missing minimal FFmpeg build: $FfmpegLocal. Run packaging/ffmpeg/build-minimal.sh in MSYS2, or set MOMO_FFMPEG."
+if (-not (Test-Path -LiteralPath $FfmpegZip)) {
+    New-Item -ItemType Directory -Force (Split-Path $FfmpegZip) | Out-Null
+    Invoke-WebRequest -Uri $FfmpegUrl -OutFile $FfmpegZip
 }
-$Ffmpeg = Get-Item -LiteralPath $FfmpegLocal
-$FfmpegVersionLine = (& $Ffmpeg.FullName -hide_banner -version | Select-Object -First 1)
-if ($FfmpegVersionLine -notmatch "ffmpeg version $([regex]::Escape($FfmpegVersionPin))(?:[-\s]|$)") {
-    throw "Unexpected FFmpeg build: $FfmpegVersionLine"
+$ActualHash = (Get-FileHash -LiteralPath $FfmpegZip -Algorithm SHA256).Hash.ToLowerInvariant()
+if ($ActualHash -ne $FfmpegSha256) {
+    Remove-Item -LiteralPath $FfmpegZip -Force
+    throw "FFmpeg SHA-256 mismatch: expected $FfmpegSha256, got $ActualHash"
 }
-# A build that links third-party libraries would extend the GPLv3 corresponding-source
-# obligation to every one of them, so only the self-built minimal binary is accepted.
-$FfmpegConfigureLine = (& $Ffmpeg.FullName -hide_banner -version |
-    Where-Object { $_ -match '^\s*configuration:' } | Select-Object -First 1)
-foreach ($ForbiddenFlag in @('--enable-libx264', '--enable-libx265', '--enable-libxvid',
-                             '--enable-gnutls', '--enable-libzimg', '--enable-libass',
-                             '--enable-libvpx', '--enable-libaom', '--enable-libopus')) {
-    if ($FfmpegConfigureLine -like "*$ForbiddenFlag*") {
-        throw "Bundled FFmpeg links $ForbiddenFlag; rebuild it with packaging/ffmpeg/build-minimal.sh."
-    }
+$FfmpegExtract = Join-Path $Root 'build\ffmpeg-9.1'
+if ($Clean -and (Test-Path -LiteralPath $FfmpegExtract)) {
+    Remove-Item -LiteralPath $FfmpegExtract -Recurse -Force
+}
+if (-not (Test-Path -LiteralPath $FfmpegExtract)) {
+    Expand-Archive -LiteralPath $FfmpegZip -DestinationPath $FfmpegExtract
+}
+$Ffmpeg = Get-ChildItem -LiteralPath $FfmpegExtract -Filter 'ffmpeg.exe' -File -Recurse |
+    Select-Object -First 1
+if (-not $Ffmpeg) { throw 'Pinned FFmpeg archive did not contain ffmpeg.exe.' }
+$FfmpegVersion = (& $Ffmpeg.FullName -version | Select-Object -First 1)
+if ($FfmpegVersion -notmatch 'ffmpeg version 9\.1(?:[-\s]|$)') {
+    throw "Unexpected FFmpeg build: $FfmpegVersion"
 }
 
 if ($Variant -eq 'full') {
@@ -172,11 +175,9 @@ $FfmpegBuildConfig = (@($BuildConfOutput | ForEach-Object {
     else { $_.ToString() }
 }) -join [Environment]::NewLine)
 @(
-    "momo uta minimal FFmpeg build (FFmpeg $FfmpegVersionPin)"
-    "Source tarball: $FfmpegSourceUrl"
-    "Source SHA-256: $FfmpegSourceSha256"
-    "Build script: packaging/ffmpeg/build-minimal.sh"
-    "Corresponding source: the unmodified upstream tarball above plus that build script."
+    'FFmpeg 9.1 essentials build configuration'
+    "Source archive: $FfmpegUrl"
+    "Source archive SHA-256: $FfmpegSha256"
     ''
     $FfmpegBuildConfig
 ) | Set-Content -LiteralPath (Join-Path $AppDir 'licenses\ffmpeg-buildconf.txt') -Encoding utf8
@@ -188,9 +189,8 @@ $Meta = [ordered]@{
     version = $Version
     variant = $Variant
     architecture = 'x64'
-    ffmpeg = $FfmpegVersionLine
-    ffmpeg_source_url = $FfmpegSourceUrl
-    ffmpeg_source_sha256 = $FfmpegSourceSha256
+    ffmpeg = $FfmpegVersion
+    ffmpeg_archive_sha256 = $FfmpegSha256
     ffmpeg_binary_sha256 = (Get-FileHash -LiteralPath $Ffmpeg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     torch = if ($Variant -eq 'full') { $TorchVersion } else { $null }
     torchaudio = if ($Variant -eq 'full') { $TorchVersion } else { $null }

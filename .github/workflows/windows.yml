@@ -15,38 +15,17 @@ on:
 jobs:
   thin:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
-      - id: ffmpeg-cache
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
-          path: build/ffmpeg-minimal
-          key: ffmpeg-minimal-9.1-${{ hashFiles('packaging/ffmpeg/build-minimal.sh') }}
-      - if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: false
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-nasm
-            make
-            tar
-            xz
-            diffutils
-            curl
-      - name: Build minimal FFmpeg
-        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        shell: msys2 {0}
-        run: ./packaging/ffmpeg/build-minimal.sh
-      - name: Verify minimal FFmpeg
-        shell: pwsh
-        run: python scripts/check_ffmpeg_minimal.py --exe build/ffmpeg-minimal/ffmpeg.exe
+          path: build/ffmpeg-9.1-essentials_build.zip
+          key: ffmpeg-gyan-n9.1-essentials-b9bbbb3acece000c
       - name: Install application and build dependencies
         shell: pwsh
         run: |
@@ -81,38 +60,17 @@ jobs:
   full-validation:
     if: github.event_name == 'workflow_dispatch' && inputs.full_validation
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
           cache: pip
-      - id: ffmpeg-cache
-        uses: actions/cache@v4
+      - uses: actions/cache@v4
         with:
-          path: build/ffmpeg-minimal
-          key: ffmpeg-minimal-9.1-${{ hashFiles('packaging/ffmpeg/build-minimal.sh') }}
-      - if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: false
-          install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-nasm
-            make
-            tar
-            xz
-            diffutils
-            curl
-      - name: Build minimal FFmpeg
-        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
-        shell: msys2 {0}
-        run: ./packaging/ffmpeg/build-minimal.sh
-      - name: Verify minimal FFmpeg
-        shell: pwsh
-        run: python scripts/check_ffmpeg_minimal.py --exe build/ffmpeg-minimal/ffmpeg.exe
+          path: build/ffmpeg-9.1-essentials_build.zip
+          key: ffmpeg-gyan-n9.1-essentials-b9bbbb3acece000c
       - name: Install CPU Torch and application dependencies
         shell: pwsh
         run: |
@@ -134,11 +92,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check_release_windows.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $smokeAudio = Join-Path (Resolve-Path 'build').Path 'full-smoke.wav'
           python scripts/check_full_smoke_windows.py `
             --exe dist/win64/full/momo-uta-full/momo-uta-full.exe `
             --weights dist/win64/full/momo-uta-full/_internal/models/umxhq/vocals-b62c91ce.pth `
-            --audio $smokeAudio --output build/full-smoke-vocals.wav --log build/full-smoke.log
+            --output build/full-smoke-vocals.wav --log build/full-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      # Bundled FFmpeg is our own minimal decoder build; its complete corresponding
-      # source is the pinned upstream tarball plus packaging/ffmpeg/build-minimal.sh.
+      # Bundled FFmpeg is the pinned Gyan 9.1 build; publishing requires delivering
+      # its corresponding source (see THIRD_PARTY_NOTICES.md / docs 8.4).

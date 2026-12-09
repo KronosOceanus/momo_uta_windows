@@ -761,29 +761,27 @@ hook           确认 pyinstaller-hooks-contrib 版本含 hook-torch，否则手
 
 > full 的 zip 如果逼近 1 GB，会明显伤害国内用户体验（下载/解压/杀软扫描）。**预置模型 + CPU torch 就是上限，不再加任何东西。**
 
-### 8.4 ffmpeg 必须内置，但改用自建最小构建
+### 8.4 ffmpeg 必须内置（当前使用 Gyan essentials 发行构建）
 
-因为 m4a/aac 解码走 ffmpeg 兜底，**thin 包不内置 ffmpeg 就等于不能播 m4a**（网易云下载的主流格式）。决策：两个变体都内置 `bin\ffmpeg.exe`。
-
-关键变化：**不再使用第三方发行构建（Gyan essentials），改由 [`packaging/ffmpeg/build-minimal.sh`](../packaging/ffmpeg/README.md) 从上游源码自行构建。**
+因为 m4a/aac 解码走 ffmpeg 兜底，**thin 包不内置 ffmpeg 就等于不能播 m4a**（网易云下载的主流格式）。决策：两个变体都内置 `bin\ffmpeg.exe`（essentials 静态构建约 25–30 MB），并带 `licenses/ffmpeg-GPLv3.txt`。
 
 ```text
-版本          FFmpeg 9.1
-源码          https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-源码 SHA-256  1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
-configure     --disable-everything + 只启用实际调用的 demuxer/decoder/muxer
-外部库        无（不含 x264/x265/xvid/gnutls/zimg …）
+版本    9.1-essentials_build-www.gyan.dev
+来源    https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
+压缩包  SHA-256 b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
 ```
 
-> 为什么必须换：Gyan essentials 是 `--enable-gpl --enable-static`，静态链接了数十个外部库。GPLv3 §6 要求的"对应源码"因此要覆盖**每一个**被链接的库及其构建脚本——只附一份 `ffmpeg-9.1.tar.xz` 并不满足，这正是之前发布被卡住的根因。
+> **发布门槛（未解除）**：该构建 `--enable-gpl --enable-static`，静态链接了 x264/x265/xvid/gnutls/zimg 等数十个外部库。GPLv3 §6 要求分发二进制时提供**每一个被链接库**的对应源码及其构建脚本，只附一份 `ffmpeg-9.1.tar.xz` 不足以闭环。
 >
-> 换成不链接外部库的最小构建后，完整对应源码收敛为两件东西：上述未经修改的上游 tarball + 构建脚本本身。义务闭环，且任何人可复现同一二进制。
+> 三条解除路径：
 >
-> 正向副作用：`ffmpeg.exe` 从约 120 MB 降到 2–4 MB，两个包都会显著变小。
+> 1. 随 release 提供完整对应源码包（FFmpeg + 全部外部库 + 构建脚本）；
+> 2. 换成不链接外部库的最小自建构建（曾尝试，相关提交 `520b8a1..c9c2833` 已回滚）；
+> 3. 去掉 ffmpeg 依赖，改走 Windows Media Foundation 解码。
 >
-> 校验链：`scripts/check_ffmpeg_minimal.py` 断言版本、必备 demuxer/decoder/muxer、wav→f32le 管道，并**拒绝**任何含外部库开关的构建；`check_release_windows.py` 再校验 `BUILD-INFO.json` 的 `ffmpeg_source_sha256`，以及包内 `licenses/ffmpeg-buildconf.txt` 是否记录了同一份来源声明。
+> 未解除前不公开发布携带该二进制的安装包。
 
-> 人声模型：改用 Open-Unmix UMX-HQ `vocals-b62c91ce.pth`。[官方代码](https://github.com/sigsep/open-unmix-pytorch) 为 MIT，[Zenodo 3370489](https://zenodo.org/records/3370489) 对该权重明确标注 MIT；构建固定 URL + SHA-256，并随包保留 notice。训练数据为 MUSDB18（非商用数据集），已在 `THIRD_PARTY_NOTICES.md` 注明。
+> 人声模型（已解除）：Open-Unmix UMX-HQ `vocals-b62c91ce.pth`。[官方代码](https://github.com/sigsep/open-unmix-pytorch) 为 MIT，[Zenodo 3370489](https://zenodo.org/records/3370489) 对该权重明确标注 MIT；构建固定 URL + SHA-256 并随包保留 notice。训练数据为 MUSDB18（非商用数据集），已在 `THIRD_PARTY_NOTICES.md` 注明。
 
 > 备选（不进本期）：实现 Windows Media Foundation 的 AAC/MP4 解码路径，可彻底摆脱 ffmpeg。
 
@@ -792,22 +790,20 @@ configure     --disable-everything + 只启用实际调用的 demuxer/decoder/mu
 ```text
 push / pull_request:
   windows-latest + Python 3.12
-  cache 未命中时：MSYS2 构建最小 FFmpeg → check_ffmpeg_minimal.py 校验
   安装 .[windows,dev] + PyInstaller 6
   运行 architecture / lint / Python / Node 检查
   构建 thin → check_release_windows.py → 上传 ZIP 与 SHA / VERSIONS 清单
 
 workflow_dispatch(full_validation=true):
-  同样的最小 FFmpeg 步骤
   安装 torch==2.7.1+cpu / torchaudio==2.7.1+cpu / openunmix==1.3.0 / numpy==1.26.4
   PyInstaller 冻结并运行 torch_probe
   构建 full → PE、UMX-HQ 模型 SHA 和 ZIP 验收 → Python 合成测试音 → UMX-HQ smoke
   full artifact 暂不上传（人工决定）
 ```
 
-thin 的上传归档资产名保持 ASCII（`Taoge-<version>-win-x64-thin.zip`）；full validation 只验证、不上传。Windows CI 用 `actions/cache` 缓存 `build/ffmpeg-minimal`，cache key 取构建脚本的哈希，改了 configure 会自动重建。
+thin 的上传归档资产名保持 ASCII（`Taoge-<version>-win-x64-thin.zip`）；full validation 只验证、不上传。CI 用 `actions/cache` 缓存 Gyan 的 FFmpeg 压缩包（key `ffmpeg-gyan-n9.1-essentials-b9bbbb3acece000c`）。
 
-> 状态：M6a thin 已通过 hosted run；M6b full 换成 UMX-HQ 后需重新跑一遍本地与 CI 验证。FFmpeg 改成自建最小构建后，原先"对应源码交付路径未落实"的阻断项已消除——发布前剩下的只是常规动作：跑通测试、定版本号、重建并校验两个包。
+> 状态：M6a thin 已通过 hosted run；M6b full 换成 UMX-HQ 后需重新验证。**发布仍被 8.4 的 FFmpeg 对应源码义务卡住**；UMX 权重的许可问题已由 Zenodo 的 MIT 记录解决。
 
 ### 8.6 代码签名
 
@@ -989,7 +985,7 @@ LRC 编辑
 | 8 | helper 帧输出 | 命令与 tick 线程统一投递到单一输出队列，由输出线程分配 seq 并写 stdout（详见 4.2） |
 | 9 | 子进程回收 | 统一纳入 KILL_ON_JOB_CLOSE Job Object，优先正常退出，必要时 taskkill 兜底（详见 6.8） |
 | 10 | 长路径 | 以 `longPathAware` manifest + 系统 LongPathsEnabled 为主；不全局添加 `\\?\` 前缀（详见 6.7） |
-| 11 | 第三方再分发 | FFmpeg 改为**自建最小构建**（不链接外部库），对应源码 = 上游 tarball + `packaging/ffmpeg/build-minimal.sh`；UMX-HQ 权重按 Zenodo MIT 记录随包（详见 8.4） |
+| 11 | 第三方再分发 | ffmpeg 构建与模型权重须完成版本、许可、源码获取方式核查，作为发布门槛（详见 8.4）；UMX-HQ 已按 Zenodo MIT 记录解决 |
 
 ### 11.2 剩余事项（不阻塞开工，实施中逐个定）
 
@@ -997,12 +993,11 @@ LRC 编辑
 · hosted 验收已执行：run 48054731382 的 thin + full-validation 均成功；最新 docs 提交 run 48057175365 的 thin 也成功。
 · 2026-12-09 在当前 Windows 11 Home 主机重新运行 scripts/check_release_windows.py：thin/full ZIP、PE manifest、FFmpeg、模型哈希和包元数据检查均通过。此机未检测到 Hyper-V/Windows Sandbox/VMware/VirtualBox，不能作为干净 VM 验收环境。
 · 9.3 桌面交互验收尚未完成。2026-12-09 在本机使用全新 `MOMO_HOME` 启动 thin 包：窗口标题为「桃歌 v1.6.12」、HTTP 返回 200、首次启动创建默认词表/配置与 cache/lyrics/vocals/tmp 目录，关闭后未见本次新建的 app/helper/ffmpeg 进程残留。此为开发机隔离数据目录 smoke，不等同干净 VM；第二实例、缺失 WebView2 提示、完整播放/歌词/LRC/系统集成/断网 full 首次分离等仍待独立 Windows 11 VM/机器逐项验收。
-· 已关闭：FFmpeg 对应源码义务。改为自建最小构建后，源码 = 上游 ffmpeg-9.1.tar.xz
-  （sha256 1a4d394a…）+ packaging/ffmpeg/build-minimal.sh，二者均已入库；
-  check_ffmpeg_minimal.py 与 check_release_windows.py 会拒绝任何链接外部库的构建。
 · 已关闭：UMX-HQ 权重许可。Zenodo record 3370489 标注 MIT，权重按固定 URL+SHA-256 随包，
   训练数据（MUSDB18）来源已在 THIRD_PARTY_NOTICES.md 注明。
-· 待做：换 UMX-HQ + 最小 FFmpeg 后，thin / full 需要重新跑一次完整构建与验收。
+· 仍开放：FFmpeg 对应源码义务（见 8.4）。自建最小构建的方案已尝试并回滚
+  （commit 520b8a1..c9c2833），当前仍使用 Gyan essentials 发行构建，因此不公开发布。
+· 待做：换 UMX-HQ 后，thin / full 需要重新跑一次完整构建与验收。
 ```
 
 ---

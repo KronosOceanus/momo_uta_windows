@@ -6,4 +6,4 @@ full 包包含 CPU Torch、Open-Unmix UMX-HQ 和预置本地权重，支持离�
 
 关闭窗口只会隐藏到通知区域；可从托盘菜单显示窗口或退出。首次运行会在 `%LOCALAPPDATA%\\momo uta\\data` 创建用户数据目录。
 
-此包包含自建的最小 FFmpeg（GPLv3）：对应源码 = 上游 FFmpeg 9.1 源码包 + 构建脚本 packaging/ffmpeg/build-minimal.sh，详见 `THIRD_PARTY_NOTICES.md` 与 `licenses/ffmpeg-buildconf.txt`。UMX-HQ 权重的来源与许可证记录同样见 `THIRD_PARTY_NOTICES.md`。本构建没有代码签名，Windows SmartScreen 可能提示确认发布者。
+此包包含 FFmpeg（GPLv3），请阅读 `THIRD_PARTY_NOTICES.md` 与 `licenses/`。UMX-HQ 权重来源与许可证记录见 `THIRD_PARTY_NOTICES.md`；FFmpeg 对应源码获取方式仍须在公开发布前核实。本构建没有代码签名，Windows SmartScreen 可能提示确认发布者。

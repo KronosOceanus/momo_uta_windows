@@ -3,30 +3,28 @@
 momo uta 本身使用 MIT License。  
 打包版包含以下第三方程序或库。
 
-## FFmpeg（Windows thin/full）
+## FFmpeg（Windows thin/full 与 macOS full）
 
-Windows 包里的 `bin/ffmpeg.exe` 由本项目从上游源码自行构建，不使用第三方发行构建：
+Windows 发行构建目前固定使用 Gyan.dev FFmpeg 9.1 essentials：
 
 ```text
-版本：FFmpeg 9.1
-源码包：https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
-源码包 SHA-256：1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
-构建脚本：packaging/ffmpeg/build-minimal.sh
+版本：9.1-essentials_build-www.gyan.dev
+来源：https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
 许可证：GNU General Public License v3
-用途：m4a/aac 等格式解码、波形生成与格式转换
+用途：m4a/aac 音频解码
+SHA-256（压缩包）：`b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`
 ```
 
-构建使用 `--disable-everything`，只启用桃歌实际调用的解复用器、解码器与复用器，
-**不链接任何第三方库**（不含 x264/x265/xvid/gnutls/zimg 等）。
+Windows 包随带：
 
-完整对应源码 = 上述未经修改的上游源码包 + `packaging/ffmpeg/build-minimal.sh`，
-二者足以重建出相同的二进制。包内 `licenses/ffmpeg-buildconf.txt` 记录了同一份来源声明
-与 configure 结果，`BUILD-INFO.json` 的 `ffmpeg_source_sha256` 与之一致。
+```text
+bin/ffmpeg.exe
+licenses/ffmpeg-GPLv3.txt
+```
 
-（已停用 Gyan essentials 发行构建：它静态链接数十个外部库，会把那些库一并纳入
-GPLv3 §6 的对应源码义务。）
+macOS full 包也随带 FFmpeg；当前需在发布前补齐对应构建版本与哈希。
 
-macOS full 包同样随带 FFmpeg；mac 侧若继续使用第三方发行构建，需按其自身的源码义务处理。
+FFmpeg 源代码：https://ffmpeg.org/ 。Windows 构建来源及精确 SHA-256 由构建脚本校验；发布时须同时提供该构建的源码获取方式和配置选项。
 
 ## full 变体：Open-Unmix UMX-HQ、Torch、torchaudio 与 NumPy
 
