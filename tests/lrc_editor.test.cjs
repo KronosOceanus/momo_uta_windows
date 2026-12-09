@@ -236,7 +236,7 @@ test('bootstrap publishes only the frozen desktop facade', async () => {
     assert.deepEqual(Object.keys(namespace), []);
     assert.equal(Object.isFrozen(bridge), true);
     assert.deepEqual(Object.keys(bridge).sort(), [
-      'checkUpdate', 'done', 'mediaNext', 'mediaPrev', 'mediaToggle', 'prepareBackgroundFlush', 'prepareShutdown',
+      'checkUpdate', 'done', 'mediaNext', 'mediaPrev', 'mediaToggle', 'prepareBackgroundFlush', 'prepareShutdown', 'showAbout',
     ]);
     assert.equal(window.NH, undefined);
     assert.equal(window.__MOMO_DEMO_API__, undefined);

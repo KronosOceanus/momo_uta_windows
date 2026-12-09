@@ -72,8 +72,20 @@ def find_tool(name: str, env: str | None = None) -> str | None:
     return None
 
 
+def umxhq_available() -> bool:
+    weights = BUNDLE / "models" / "umxhq" / "vocals-b62c91ce.pth"
+    if not weights.is_file():
+        return False
+    try:
+        return importlib.util.find_spec("openunmix") is not None
+    except (ImportError, ValueError):
+        return False
+
+
 def demucs_available() -> bool:
-    """full 包里 demucs 是 Python 模块，thin 里可能是外部命令。"""
+    """可用内置 UMX-HQ，或在 thin/开发环境使用外部 Demucs。"""
+    if umxhq_available():
+        return True
     if find_tool("demucs", "MOMO_DEMUCS"):
         return True
     try:

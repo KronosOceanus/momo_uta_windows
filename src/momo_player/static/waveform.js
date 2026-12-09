@@ -127,12 +127,14 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     return wave.width;
   }
   let WAVE_STATIC=null, WAVE_STATIC_W=0, WAVE_STATIC_H=0, WAVE_COLORS=null;
+  let WAVE_DIVIDERS=[];
   let WAVE_RANGE=null;   // 静态波形覆盖的时间范围（比视口左右各多一屏）
   function waveColors(){
     if(WAVE_COLORS) return WAVE_COLORS;
     WAVE_COLORS={
       fill: ui.themeColor('--wave-fill','#4a7f6b'),
       play: ui.themeColor('--accent-soft','#7fbfa6'),
+      divider: ui.themeColor('--c','#c8843f'),
     };
     return WAVE_COLORS;
   }
@@ -164,14 +166,23 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     const perPx=rangeSpan/sw, mid=h/2;
     const i0=Math.max(0,Math.floor(rangeStart/step)), i1=Math.min(peaks.length, Math.ceil(rangeEnd/step));
     const colors=waveColors();
-    scx.strokeStyle=colors.fill; scx.beginPath();
+    WAVE_DIVIDERS=Array.from(view.navItems?.() || [], item=>Number(item?.t))
+      .filter(Number.isFinite);
+    scx.fillStyle=colors.fill; scx.beginPath();
+    let started=false;
     for(let i=i0;i<i1;i++){
-      const x=Math.round((i*step-rangeStart)/perPx);
+      const x=(i*step-rangeStart)/perPx;
       const [mn,mx]=peaks[i];
-      scx.moveTo(x+0.5, mid-mx*mid*0.95);
-      scx.lineTo(x+0.5, mid-mn*mid*0.95);
+      const top=mid-mx*mid*0.95;
+      if(!started){ scx.moveTo(x,top); started=true; }
+      else scx.lineTo(x,top);
     }
-    scx.stroke();
+    for(let i=i1-1;i>=i0;i--){
+      const x=(i*step-rangeStart)/perPx;
+      const [mn]=peaks[i];
+      scx.lineTo(x,mid-mn*mid*0.95);
+    }
+    if(started){ scx.closePath(); scx.fill(); }
     WAVE_RANGE={start:rangeStart, end:rangeEnd, span:rangeSpan, viewSpan:v.span};
     return true;
   }
@@ -193,6 +204,15 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     const sx=(v.start-r.start)/r.span*WAVE_STATIC_W;
     const sw=v.span/r.span*WAVE_STATIC_W;
     cx.drawImage(WAVE_STATIC, sx,0,sw,WAVE_STATIC_H, 0,0,w,h);
+    let hasDividers=false;
+    cx.beginPath();
+    cx.strokeStyle=waveColors().divider;
+    for(const t of WAVE_DIVIDERS){
+      if(t<v.start || t>=v.start+v.span) continue;
+      const x=Math.round((t-v.start)/v.span*w)+0.5;
+      cx.moveTo(x,0); cx.lineTo(x,h); hasDividers=true;
+    }
+    if(hasDividers) cx.stroke();
     const perPx=v.span/w;
     const x=Math.round((waveTime()-v.start)/perPx);
     cx.strokeStyle=waveColors().play; cx.beginPath(); cx.moveTo(x+0.5,0); cx.lineTo(x+0.5,h); cx.stroke();

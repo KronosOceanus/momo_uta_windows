@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "momo-uta"
-version = "1.6.12"
+version = "1.6.13"
 description = "桃歌 momo uta：日语歌练习神器，本地日语歌曲播放器"
 requires-python = ">=3.11"
 dependencies = [
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-vocals = ["demucs==4.1.0", "numpy==1.26.4"]
+vocals = ["openunmix==1.3.0", "numpy==1.26.4"]
 windows = ["pystray>=0.19", "Pillow>=10"]
 dev = ["pyflakes>=3.2"]
 

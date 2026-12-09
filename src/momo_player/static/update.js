@@ -1,4 +1,4 @@
-export function mountUpdate({api, done, openUrl}){
+export function mountUpdate({api, done, openUrl, version = ''}){
   let active = null;
 
   function close(instance = active){
@@ -127,6 +127,10 @@ export function mountUpdate({api, done, openUrl}){
 
   return {
     check,
+    about(){
+      openModal('关于 桃歌', `桃歌 v${version}`, '', [button('好', true, () => close())]);
+      return true;
+    },
     destroy(){ close(); },
   };
 }

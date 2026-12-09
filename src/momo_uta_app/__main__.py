@@ -57,8 +57,14 @@ def _wait_for_shutdown(window, attempt: int, timeout: float = 5.0) -> bool | Non
     return result["ok"]
 
 
+def _run_umx() -> None:
+    """full 包内置 UMX-HQ 子进程入口，不启动窗口。"""
+    from momo_uta_app.umx_worker import main as umx_main
+    raise SystemExit(umx_main(sys.argv[2:]))
+
+
 def _run_demucs() -> None:
-    """full 包内 demucs 子进程入口，不启动窗口。"""
+    """thin/开发环境兼容的 Demucs 子进程入口，不启动窗口。"""
     import importlib
     import traceback
     from momo_yomi.paths import CACHE
@@ -558,6 +564,8 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
                 previous=lambda: hotkey_q.put("prev"),
                 next_track=lambda: hotkey_q.put("next"),
                 update=lambda: control_q.put("update"),
+                about=lambda: control_q.put("about"),
+                about_label=f"关于 桃歌 v{__version__}",
                 quit_app=lambda: control_q.put("quit"),
             )
             if tray.start():
@@ -576,20 +584,18 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
             diag.log("update", f"菜单检查更新失败: {e}")
 
     def show_about():
-        if sys.platform == "win32":
-            import ctypes
-            ctypes.windll.user32.MessageBoxW(
-                None, f"桃歌 v{__version__}", "应用信息", 0x40)
+        try:
+            window.evaluate_js("window.MomoApp && window.MomoApp.showAbout && window.MomoApp.showAbout()")
+        except Exception as e:
+            diag.log("app", f"显示关于对话框失败: {e}")
 
     window_actions["update"] = check_update_menu
+    window_actions["about"] = show_about
     try:
         if sys.platform == "win32":
-            webview.start(gui="edgechromium", menu=[
-                Menu("应用信息", [MenuAction(f"关于 桃歌 v{__version__}", show_about),
-                                MenuAction("检查更新…", check_update_menu),
-                               MenuAction("显示窗口", show_window),
-                               MenuAction("退出", request_quit)]),
-            ])
+            # 不传 menu：pywebview 在 Windows 上用 WinForms MenuStrip 渲染它，
+            # 该控件不跟随深色主题，会在标题栏下留一条白带。这些命令改由托盘菜单提供。
+            webview.start(gui="edgechromium")
         else:
             webview.start(menu=[
                 Menu("__app__", [MenuAction("检查更新…", check_update_menu)]),
@@ -639,11 +645,12 @@ def main(demo: bool = False, demo_auto: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    # PyInstaller + torch/demucs: 子进程会重新执行本可执行文件。
-    # 不先 freeze_support，它们会进入 main()，再开一个窗口。
+    # PyInstaller 子进程需在入口处分流，否则会重新启动主窗口。
     import multiprocessing
     multiprocessing.freeze_support()
-    if len(sys.argv) > 1 and sys.argv[1] == "--momo-demucs":
+    if len(sys.argv) > 1 and sys.argv[1] == "--momo-umx":
+        _run_umx()
+    elif len(sys.argv) > 1 and sys.argv[1] == "--momo-demucs":
         _run_demucs()
     else:
         main(demo=("--demo" in sys.argv or "--demo-auto" in sys.argv),

@@ -46,6 +46,7 @@ async function mount(apiResult){
     api: async () => apiResult,
     done: message => opened.push(message),
     openUrl: async url => { opened.push(url); return {ok:true}; },
+    version: '1.6.12',
   });
   return {ui, body, opened};
 }
@@ -58,6 +59,16 @@ const findButton = (node, label) => {
   }
   return null;
 };
+
+test('about dialog uses the in-app modal and displays the version', async () => {
+  const {ui, body} = await mount({ok:true});
+  assert.equal(ui.about(), true);
+  const dialog = body.children[0].children[0];
+  assert.equal(dialog.className, 'dialog update-dialog');
+  assert.match(dialog.children[0].textContent, /关于 桃歌/);
+  assert.equal(dialog.children[1].textContent, '桃歌 v1.6.12');
+  assert.equal(dialog.children[2].children[0].textContent, '好');
+});
 
 test('update dialog shows current version when no update exists', async () => {
   const {ui, body} = await mount({ok:true, current:'1.6.10', latest:'1.6.10', has_update:false});

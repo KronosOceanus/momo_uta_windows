@@ -2,42 +2,66 @@
 """Offline end-to-end smoke test for the frozen Windows full package."""
 from __future__ import annotations
 
-import argparse
+import math
 import os
+import struct
 import subprocess
+import wave
 from pathlib import Path
 
 
+def write_test_tone(path: Path, seconds: float = 1.0) -> None:
+    """Generate a stereo tone without relying on the packaged FFmpeg encoders."""
+    rate = 44100
+    frames = bytearray()
+    for i in range(int(rate * seconds)):
+        value = int(12000 * math.sin(2 * math.pi * 440 * i / rate))
+        frames += struct.pack("<hh", value, value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as out:
+        out.setnchannels(2)
+        out.setsampwidth(2)
+        out.setframerate(rate)
+        out.writeframes(bytes(frames))
+
+
 def main() -> int:
+    import argparse
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, required=True)
-    parser.add_argument("--repo", type=Path, required=True)
-    parser.add_argument("--audio", type=Path, required=True)
+    parser.add_argument("--weights", type=Path, required=True)
+    parser.add_argument("--audio", type=Path, default=None,
+                        help="optional input WAV; a 1s tone is generated when omitted")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
-    for path in (args.exe, args.repo / "htdemucs.yaml", args.repo / "955717e8-8726e21a.th", args.audio):
+    for path in (args.exe, args.weights):
         if not path.is_file():
             raise SystemExit(f"missing smoke-test input: {path}")
-    args.output.mkdir(parents=True, exist_ok=True)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     args.log.parent.mkdir(parents=True, exist_ok=True)
-    command = [
-        str(args.exe), "--momo-demucs", "--two-stems=vocals", "-n", "htdemucs",
-        "--repo", str(args.repo), "-o", str(args.output), str(args.audio),
-    ]
+    if args.audio is None:
+        # The packaged FFmpeg is a minimal decoder-only build, so synthesise the
+        # input here instead of asking ffmpeg to encode a tone.
+        args.audio = args.output.parent / "smoke-tone.wav"
+        write_test_tone(args.audio)
+    elif not args.audio.is_file():
+        raise SystemExit(f"missing smoke-test input: {args.audio}")
+    command = [str(args.exe), "--momo-umx", "--input", str(args.audio),
+               "--output", str(args.output), "--weights", str(args.weights), "--threads", "2"]
     env = os.environ.copy()
     env.update({"HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
                 "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2"})
     with args.log.open("w", encoding="utf-8") as stream:
         result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
-                               env=env, timeout=300, check=False)
+                                env=env, timeout=300, check=False)
     log = args.log.read_text("utf-8", errors="replace")
     if result.returncode:
-        raise SystemExit(f"frozen Demucs exited {result.returncode}; log: {args.log}\n{log[-5000:]}")
-    stems = list(args.output.rglob("vocals.wav"))
-    if not stems or stems[0].stat().st_size <= 44:
-        raise SystemExit(f"frozen Demucs did not produce a valid vocals.wav; log: {args.log}\n{log[-5000:]}")
-    print(f"Frozen offline HTDemucs smoke passed: {stems[0]} ({stems[0].stat().st_size} bytes)")
+        raise SystemExit(f"frozen UMX-HQ exited {result.returncode}; log: {args.log}\n{log[-5000:]}")
+    if not args.output.is_file() or args.output.stat().st_size <= 44:
+        raise SystemExit(f"frozen UMX-HQ did not produce a valid vocals WAV; log: {args.log}\n{log[-5000:]}")
+    print(f"Frozen offline UMX-HQ smoke passed: {args.output} ({args.output.stat().st_size} bytes)")
     return 0
 
 

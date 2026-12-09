@@ -11,7 +11,8 @@ from momo_uta_app.platform_win.tray import Tray
 class TestTrayCallbacks(unittest.TestCase):
     def test_menu_callbacks_are_marshaled_to_supplied_functions(self):
         calls = {name: Mock() for name in
-                 ("show", "toggle", "previous", "next_track", "update", "quit_app")}
+                 ("show", "toggle", "previous", "next_track", "update", "about",
+                  "quit_app")}
 
         class MenuItem:
             def __init__(self, label, action, **kwargs):
@@ -71,7 +72,7 @@ class TestTrayLifecycle(unittest.TestCase):
         with patch.dict("sys.modules", {"pystray": fake, "PIL": pillow,
                                          "PIL.Image": pillow.Image}):
             tray = Tray("unused", show=noop, toggle=noop, previous=noop,
-                        next_track=noop, update=noop, quit_app=noop)
+                        next_track=noop, update=noop, about=noop, quit_app=noop)
         self.assertTrue(tray.start())
         tray.stop()
         self.assertTrue(tray.stopped.is_set())

@@ -38,7 +38,7 @@ _locks_guard = threading.Lock()
 _POLL_S = 0.05
 _NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 _READ_BYTES = 16 * 1024
-_MAX_PEAKS = 500_000  # 默认步长约 2 小时 47 分，限制峰值与 JSON 内存占用。
+_MAX_PEAKS = 500_000  # 默认步长 5ms 时约 41 分钟；限制峰值与 JSON 内存占用。
 _MAX_CACHE_BYTES = 10 * 1024 * 1024
 _CACHE_VERSION = 1
 

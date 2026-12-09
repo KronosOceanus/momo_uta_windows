@@ -10,13 +10,30 @@ const state = {
 };
 let mounted = false;
 let jobsRevision = 0;
+let refreshTimer = null;
+let refreshPromise = null;
 
 function hasAudio(uid){
   return state.uid === String(uid) && state.status?.state === 'done' && !!state.status.has_vocals;
 }
 function showSong(song){
-  state.status = song.vocals || {state:'none'};
-  state.uid = String(song.uid);
+  const uid=String(song.uid), incoming=song.vocals || {state:'none'};
+  if(state.uid===uid){
+    const current=state.status;
+    const active=vJobs().some(j=>String(j.uid)===uid);
+    if(active || current && ['queued','running','canceling'].includes(current.state)){
+      paintVStatus();
+      return;
+    }
+    // A delayed song payload must not roll back a completed, authoritative result.
+    if(current?.state==='done' && typeof current.has_vocals==='boolean' &&
+       (incoming.state!=='done' || incoming.has_vocals!==current.has_vocals)){
+      paintVStatus();
+      return;
+    }
+  }
+  state.status = incoming;
+  state.uid = uid;
   paintVStatus();
 }
 function isViewedSong(uid){
@@ -110,20 +127,37 @@ function paintVStatus(){
     if(!state.status || state.status.state==='none') el.hidden=true;
     else{
       el.hidden=false;
+      el.hidden=false;
       if(state.status.state==='done'){
-        el.textContent = state.status.has_vocals ? '有人声' : '纯音乐';
-        el.classList.toggle('vdone', true);
-        el.classList.toggle('vinst', !state.status.has_vocals);
+        if(typeof state.status.has_vocals!=='boolean'){
+          el.textContent='人声结果确认中…';
+          el.classList.toggle('vdone', false);
+          el.classList.toggle('vinst', false);
+        }else{
+          el.textContent = state.status.has_vocals ? '有人声' : '纯音乐';
+          el.classList.toggle('vdone', true);
+          el.classList.toggle('vinst', !state.status.has_vocals);
+        }
       }else if(state.status.state==='failed'){
         el.textContent='人声分离失败';
+        el.classList.toggle('vdone', false);
+        el.classList.toggle('vinst', false);
       }else if(state.status.state==='canceled'){
         el.textContent='已取消';
+        el.classList.toggle('vdone', false);
+        el.classList.toggle('vinst', false);
       }else if(state.status.state==='canceling'){
         el.textContent='正在取消…';
+        el.classList.toggle('vdone', false);
+        el.classList.toggle('vinst', false);
       }else if(state.status.state==='queued'){
         el.textContent='人声分离：排队';
+        el.classList.toggle('vdone', false);
+        el.classList.toggle('vinst', false);
       }else{
         el.textContent='人声分离中…';
+        el.classList.toggle('vdone', false);
+        el.classList.toggle('vinst', false);
       }
     }
   }
@@ -209,22 +243,29 @@ async function cancelAllVocals(){
     done('取消失败：'+err.message);
   }
 }
+function statusIsActive(){
+  return !!state.status && ['queued','running','canceling'].includes(state.status.state);
+}
+async function hoverVTasks(){
+  try{
+    if(!vJobs().length && statusIsActive()) await refreshActiveVJobs();
+    if(vJobs().length) openVTasks(false);
+  }catch(e){}
+}
 function bindVList(){
   const chip=document.getElementById('vchip'), bg=document.getElementById('vbackground'),
         box=document.getElementById('vtasks'), wrap=document.getElementById('vtaskwrap'),
         list=document.getElementById('vtasklist');
   if(!chip || !bg || !box || !wrap || !list) return;
-  [chip,bg].forEach(el=>{
-    el.addEventListener('mouseenter',()=>{ if(vJobs().length) openVTasks(false); });
-    el.addEventListener('mouseleave',scheduleCloseVTasks);
-    el.addEventListener('click',e=>{ e.stopPropagation();
-      if(!vJobs().length) return;
-      if(state.pinned) closeVTasks(true);
-      else openVTasks(true);
-    });
-  });
+  wrap.addEventListener('mouseenter',hoverVTasks);
+  wrap.addEventListener('mouseleave',scheduleCloseVTasks);
+  [chip,bg].forEach(el=>el.addEventListener('click',e=>{ e.stopPropagation();
+    if(!vJobs().length && statusIsActive()) { hoverVTasks(); return; }
+    if(!vJobs().length) return;
+    if(state.pinned) closeVTasks(true);
+    else openVTasks(true);
+  }));
   box.addEventListener('mouseenter',()=>clearTimeout(state.closeTimer));
-  box.addEventListener('mouseleave',scheduleCloseVTasks);
   box.addEventListener('click',e=>e.stopPropagation());
   list.addEventListener('click',e=>{
     const b=e.target.closest('button[data-vcancel]'); if(!b) return;
@@ -235,34 +276,41 @@ function bindVList(){
 }
 
 async function refreshActiveVJobs(){
+  if(refreshPromise) return refreshPromise;
   const revision=++jobsRevision;
-  try{
-    const r=await api('/api/jobs/active');
-    // A job may have started, advanced or finished since this request began.
-    if(!r || !r.ok || revision!==jobsRevision) return;
-    const ids=new Set();
-    for(const j of (r.jobs||[])){
-      ids.add(j.id);
-      const rec=state.jobs.get(j.id);
-      if(rec){
-        rec.state=j.state;
-        rec.stage=j.stage || j.state;
-      }else{
-        state.jobs.set(j.id, {id:j.id, uid:String(j.key||''), state:j.state,
-                             stage:j.stage || j.state});
+  refreshPromise=(async()=>{
+    try{
+      const r=await api('/api/jobs/active');
+      // A job may have started, advanced or finished since this request began.
+      if(!r || !r.ok || revision!==jobsRevision) return false;
+      const ids=new Set();
+      for(const j of (r.jobs||[])){
+        ids.add(j.id);
+        const rec=state.jobs.get(j.id);
+        if(rec){
+          rec.uid=String(j.key||rec.uid||'');
+          rec.state=j.state;
+          rec.stage=j.stage || j.state;
+        }else{
+          state.jobs.set(j.id, {id:j.id, uid:String(j.key||''), state:j.state,
+                               stage:j.stage || j.state});
+        }
       }
-    }
-    for(const id of state.jobs.keys()) if(!ids.has(id)) state.jobs.delete(id);
-    const song=viewedSong();
-    if(song){
-      const cur=vCurrentJob();
-      if(cur && (!state.status || state.uid!==String(song.uid))){
-        state.status={state:vStage(cur)};
-        state.uid=String(song.uid);
+      for(const id of state.jobs.keys()) if(!ids.has(id)) state.jobs.delete(id);
+      const song=viewedSong();
+      if(song){
+        const cur=vCurrentJob();
+        if(cur && (state.uid!==String(song.uid) || !statusIsActive())){
+          state.status={state:vStage(cur)};
+          state.uid=String(song.uid);
+        }
       }
-    }
-    paintVStatus();
-  }catch(e){}
+      paintVStatus();
+      return true;
+    }catch(e){ return false; }
+  })();
+  try{ return await refreshPromise; }
+  finally{ refreshPromise=null; }
 }
 
 // The task list lives for the lifetime of the page.
@@ -273,6 +321,7 @@ function mount(){
   if(all) all.onclick=cancelAllVocals;
   bindVList();
   refreshActiveVJobs();
+  if(typeof setInterval==='function') refreshTimer=setInterval(refreshActiveVJobs, 2000);
 }
 
 return {

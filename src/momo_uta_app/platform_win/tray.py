@@ -10,7 +10,8 @@ class Tray:
     def __init__(self, icon_path: str | Path, *, show: Callable[[], None],
                  toggle: Callable[[], None], previous: Callable[[], None],
                  next_track: Callable[[], None], update: Callable[[], None],
-                 quit_app: Callable[[], None]):
+                 about: Callable[[], None], quit_app: Callable[[], None],
+                 about_label: str = "关于 桃歌"):
         import pystray
         from PIL import Image
 
@@ -21,6 +22,7 @@ class Tray:
             pystray.MenuItem("上一首", lambda _icon, _item: previous()),
             pystray.MenuItem("下一首", lambda _icon, _item: next_track()),
             pystray.MenuItem("检查更新…", lambda _icon, _item: update()),
+            pystray.MenuItem(about_label, lambda _icon, _item: about()),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("退出", lambda _icon, _item: quit_app()),
         )

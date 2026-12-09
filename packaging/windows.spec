@@ -53,15 +53,16 @@ hiddenimports = [
 ]
 binaries = []
 if VARIANT == "thin":
-    excludes += ["torch", "torchaudio", "demucs"]
+    excludes += ["torch", "torchaudio", "demucs", "openunmix"]
 else:
     import torch
     torch_lib = Path(torch.__file__).resolve().parent / "lib"
     binaries += [(str(path), "torch/lib") for path in torch_lib.glob("*.dll")]
-    datas += collect_data_files("demucs")
-    datas += [(str(ROOT / "build" / "models" / "htdemucs"), "models/htdemucs")]
-    hiddenimports += ["torch", "torchaudio", "numpy"]
-    hiddenimports += collect_submodules("demucs")
+    datas += collect_data_files("openunmix")
+    datas += [(str(ROOT / "build" / "models" / "umxhq"), "models/umxhq")]
+    hiddenimports += ["torch", "torchaudio", "numpy", "openunmix"]
+    hiddenimports += collect_submodules("openunmix")
+    hiddenimports += ["momo_uta_app.umx_worker"]
 
 for dist in distributions():
     dist_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", dist.metadata.get("Name", "unknown"))

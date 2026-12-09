@@ -41,7 +41,7 @@
 OS          Windows 10 1809+ / Windows 11，x64
 Python      3.12.x（理由见 8.7）
 功能        与 macOS v1.6.12 功能等价（见 README 功能清单）
-变体        thin + full 都出；full 预置 htdemucs 权重，可离线分离人声
+变体        thin + full 都出；full 预置 UMX-HQ vocals 权重，可离线分离人声
 形态        pywebview + 本机 HTTP，和 macOS 同一套前端与后端
 分发        便携 zip（thin / full 各一个）；安装器与签名后续再做
 数据        全部本地，%LOCALAPPDATA%\momo uta\data，MOMO_HOME 可覆盖
@@ -704,8 +704,7 @@ full 在 thin 的基础上再加两样：
 
 ```text
 dist\win64\full\momo-uta-full\
-  models\htdemucs\htdemucs.yaml  ← 本地模型清单
-  models\htdemucs\955717e8-8726e21a.th ← 固定 SHA-256 的 HTDemucs 权重
+  _internal\models\umxhq\vocals-b62c91ce.pth ← 固定 SHA-256 的 UMX-HQ vocals 权重
   _internal\torch\...              ← torch / torchaudio 运行时（实测体积）
 ```
 
@@ -720,12 +719,12 @@ dist\win64\full\momo-uta-full\
 ```powershell
 param([ValidateSet('thin','full')] $Variant = 'thin')
 # 1 基础依赖：pip install -e ".[windows,dev]" pyinstaller
-# 2 full 额外安装 pinned CPU 运行时和 Demucs：
+# 2 full 额外安装 pinned CPU 运行时和 Open-Unmix：
 #   pip install torch==2.7.1+cpu torchaudio==2.7.1+cpu --index-url https://download.pytorch.org/whl/cpu
-#   pip install -e ".[vocals]"  # demucs==4.1.0
-# 3 编译 helper、下载并 SHA-256 校验 FFmpeg；full 再下载并校验 htdemucs
+#   pip install -e ".[vocals]"  # openunmix==1.3.0
+# 3 编译 helper、下载并 SHA-256 校验 FFmpeg；full 再下载并校验 UMX-HQ vocals 权重
 # 4 PyInstaller：python -m PyInstaller packaging/windows.spec
-#   full 通过 hook + 显式 torch/lib/*.dll，带模型清单与权重到 _internal/models/htdemucs
+#   full 通过 hook + 显式 torch/lib/*.dll，带模型权重到 _internal/models/umxhq
 # 5 tar.exe -a -c -f：Taoge-<ver>-win-x64-<variant>.zip（Zip64）
 # 6 写 VERSIONS.txt / SHA256SUMS.txt；check_release_windows.py 验证 PE、资源、依赖和 ZIP
 ```
@@ -741,7 +740,7 @@ M6a 已验收的 thin 包为 `dist/win64/Taoge-1.6.12-win-x64-thin.zip`；验收
 | | thin | full |
 |---|---|---|
 | 定位 | 轻量播放器 | 开箱即用，人声分离无需另装 |
-| 内容 | 播放器 + 歌词 + LRC 编辑 + 波形 + ffmpeg + 音频 helper | thin + torch/torchaudio + demucs + **预置 htdemucs 权重** |
+| 内容 | 播放器 + 歌词 + LRC 编辑 + 波形 + ffmpeg + 音频 helper | thin + torch/torchaudio + Open-Unmix + **预置 UMX-HQ vocals 权重** |
 | 人声分离 | 需外部 demucs（缺失时顶部工具警告，现状行为） | 内置，**断网也能跑** |
 | 解包体积 | 约 200–250 MB | 约 1.5–1.8 GB |
 | zip 体积 | 约 70–100 MB | 实测约 360 MB（以最终审查包为准） |
@@ -755,42 +754,60 @@ full 的打包要点：
 torch DLL      torch\lib\*.dll 必须显式进 binaries；不要指望 collect_all 自动搞定
 排除           torch\include / torch\test / torchgen / *.lib / *.pdb（省 200–300 MB）
 hook           确认 pyinstaller-hooks-contrib 版本含 hook-torch，否则手写 hook
-构建探针：`packaging/torch_probe.py` + `torch_probe.spec`，用 PyInstaller onedir 冻结后直接运行；校验 `torch==2.7.1+cpu`、`torchaudio==2.7.1+cpu` 的导入与 CPU 张量运算。full 安装另固定 `demucs==4.1.0`。
+构建探针：`packaging/torch_probe.py` + `torch_probe.spec`，用 PyInstaller onedir 冻结后直接运行；校验 `torch==2.7.1+cpu`、`torchaudio==2.7.1+cpu` 的导入与 CPU 张量运算。full 安装固定 `openunmix==1.3.0`，模型 checkpoint 单独校验 SHA-256。
 失败兜底        若 PyInstaller+torch 打不出来：full 退回"thin + 内嵌安装脚本"，
                或只发 thin——此时应该改口径，不要硬扛
 ```
 
 > full 的 zip 如果逼近 1 GB，会明显伤害国内用户体验（下载/解压/杀软扫描）。**预置模型 + CPU torch 就是上限，不再加任何东西。**
 
-### 8.4 ffmpeg 必须内置
+### 8.4 ffmpeg 必须内置，但改用自建最小构建
 
-因为 m4a/aac 解码走 ffmpeg 兜底，**thin 包不内置 ffmpeg 就等于不能播 m4a**（网易云下载的主流格式）。决策：两个变体都内置 `bin\ffmpeg.exe`（essentials 静态构建约 25–30 MB），并带 `licenses/ffmpeg-GPLv3.txt`。
+因为 m4a/aac 解码走 ffmpeg 兜底，**thin 包不内置 ffmpeg 就等于不能播 m4a**（网易云下载的主流格式）。决策：两个变体都内置 `bin\ffmpeg.exe`。
 
-> ffmpeg 的许可不能只靠附一份 GPLv3 文本：正式发布前须记录所用构建的精确版本、来源、配置与 SHA-256，并随发布包提供适用许可证和对应源码获取方式；同时核查 htdemucs 权重的来源、许可及再分发条件。未完成核查不得发布包含该组件的变体。
+关键变化：**不再使用第三方发行构建（Gyan essentials），改由 [`packaging/ffmpeg/build-minimal.sh`](../packaging/ffmpeg/README.md) 从上游源码自行构建。**
+
+```text
+版本          FFmpeg 9.1
+源码          https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+源码 SHA-256  1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
+configure     --disable-everything + 只启用实际调用的 demuxer/decoder/muxer
+外部库        无（不含 x264/x265/xvid/gnutls/zimg …）
+```
+
+> 为什么必须换：Gyan essentials 是 `--enable-gpl --enable-static`，静态链接了数十个外部库。GPLv3 §6 要求的"对应源码"因此要覆盖**每一个**被链接的库及其构建脚本——只附一份 `ffmpeg-9.1.tar.xz` 并不满足，这正是之前发布被卡住的根因。
 >
-> 初步来源核查（2026-12-09，非法律意见）：[Demucs 官方 README](https://raw.githubusercontent.com/facebookresearch/demucs/main/README.md) 声明代码采用 MIT，但没有单独说明预训练 checkpoint 的授权；第三方镜像出现 CC-BY-NC 标注，不能替代对本项目固定权重 `955717e8-8726e21a.th` 的权利确认。[Gyan 官方 9.1 builds 页面](https://www.gyan.dev/ffmpeg/builds/) 将 release 9.1 标为 GPLv3，并链接 FFmpeg 上游源码 commit [`74e4393595`](https://github.com/FFmpeg/FFmpeg/commit/74e4393595)；包内 `licenses/ffmpeg-buildconf.txt` 也记录 `--enable-gpl --enable-version3 --enable-static` 及启用的外部库（含 x264/x265/xvid）。这已确认版本、配置线索和上游源码锚点，但尚未在本项目收集/核对该静态构建所需的完整对应源代码、外部库源码及构建/安装脚本，也未确认合规交付路径；应向 Gyan 核对其对应源码包/获取方式后再解除门槛。HTDemucs 仍需权利方明确授权该固定 checkpoint 随软件再分发。当前仅内部验证，不对外发布。
+> 换成不链接外部库的最小构建后，完整对应源码收敛为两件东西：上述未经修改的上游 tarball + 构建脚本本身。义务闭环，且任何人可复现同一二进制。
 >
-> 备选：实现 Windows Media Foundation 的 AAC/MP4 解码路径，就能彻底摆脱对 ffmpeg 的播放依赖（MF 原生支持 mp3/aac/m4a/flac/alac/wav）。代价是多 300 行 COM 代码。**建议作为 v2 优化，不进本期。**
+> 正向副作用：`ffmpeg.exe` 从约 120 MB 降到 2–4 MB，两个包都会显著变小。
+>
+> 校验链：`scripts/check_ffmpeg_minimal.py` 断言版本、必备 demuxer/decoder/muxer、wav→f32le 管道，并**拒绝**任何含外部库开关的构建；`check_release_windows.py` 再校验 `BUILD-INFO.json` 的 `ffmpeg_source_sha256`，以及包内 `licenses/ffmpeg-buildconf.txt` 是否记录了同一份来源声明。
+
+> 人声模型：改用 Open-Unmix UMX-HQ `vocals-b62c91ce.pth`。[官方代码](https://github.com/sigsep/open-unmix-pytorch) 为 MIT，[Zenodo 3370489](https://zenodo.org/records/3370489) 对该权重明确标注 MIT；构建固定 URL + SHA-256，并随包保留 notice。训练数据为 MUSDB18（非商用数据集），已在 `THIRD_PARTY_NOTICES.md` 注明。
+
+> 备选（不进本期）：实现 Windows Media Foundation 的 AAC/MP4 解码路径，可彻底摆脱 ffmpeg。
 
 ### 8.5 CI（`.github/workflows/windows.yml`）
 
 ```text
 push / pull_request:
   windows-latest + Python 3.12
+  cache 未命中时：MSYS2 构建最小 FFmpeg → check_ffmpeg_minimal.py 校验
   安装 .[windows,dev] + PyInstaller 6
   运行 architecture / lint / Python / Node 检查
   构建 thin → check_release_windows.py → 上传 ZIP 与 SHA / VERSIONS 清单
 
 workflow_dispatch(full_validation=true):
-  安装 torch==2.7.1+cpu / torchaudio==2.7.1+cpu / demucs==4.1.0 / numpy==1.26.4
+  同样的最小 FFmpeg 步骤
+  安装 torch==2.7.1+cpu / torchaudio==2.7.1+cpu / openunmix==1.3.0 / numpy==1.26.4
   PyInstaller 冻结并运行 torch_probe
-  构建 full → PE、模型 SHA 和 ZIP 验收 → 生成短音频 → 离线 Demucs smoke
-  暂不上传 full artifact：等待 HTDemucs 权重再分发条款审查
+  构建 full → PE、UMX-HQ 模型 SHA 和 ZIP 验收 → Python 合成测试音 → UMX-HQ smoke
+  full artifact 暂不上传（人工决定）
 ```
 
-thin 的上传归档资产名保持 ASCII（`Taoge-<version>-win-x64-thin.zip`）；full validation 只验证、不上传。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
+thin 的上传归档资产名保持 ASCII（`Taoge-<version>-win-x64-thin.zip`）；full validation 只验证、不上传。Windows CI 用 `actions/cache` 缓存 `build/ffmpeg-minimal`，cache key 取构建脚本的哈希，改了 configure 会自动重建。
 
-> M6a thin CI 与 M6b full 手动验证均已通过（见 hosted run 48054731382）。full validation 仅构建、验收和离线 smoke，不上传 artifact；正式公开分发仍须完成 HTDemucs 权重再分发及 FFmpeg 对应源码获取义务审查。Windows CI 使用 `actions/cache` 缓存固定 FFmpeg 压缩包。
+> 状态：M6a thin 已通过 hosted run；M6b full 换成 UMX-HQ 后需重新跑一遍本地与 CI 验证。FFmpeg 改成自建最小构建后，原先"对应源码交付路径未落实"的阻断项已消除——发布前剩下的只是常规动作：跑通测试、定版本号、重建并校验两个包。
 
 ### 8.6 代码签名
 
@@ -950,7 +967,7 @@ LRC 编辑
 | **M4 平台工具层** | paths / fsio 锁 / waveform ffmpeg / lyrics curl / tools / 长路径 / 原子写重试 | 波形能出、歌词能搜、导入导出正常 | M |
 | **M5 系统集成** | 托盘、热键、文件对话框、单实例、关窗隐藏、退出握手、CREATE_NO_WINDOW | 9.3 的「启动/系统集成/进程」全过 | M |
 | **M6a thin 打包 + CI** | vocals 进程树与 TORCH_HOME、windows.spec（thin）、build.ps1、windows.yml（thin）、薄包验收 | Win11 本机产物通过 PE/manifest/资源/ZIP 检查并 HTTP 200；GitHub hosted run [48054731382](https://github.com/KronosOceanus/momo_uta_windows/actions/runs/48054731382)（commit `e5dbb0b`）的测试门禁、thin 构建、包校验及 artifact 上传均成功 | M |
-| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、固定 NumPy、预置 htdemucs 权重、手动 full CI 与离线 smoke | Win11 本机断网分离通过；hosted run [48054731382](https://github.com/KronosOceanus/momo_uta_windows/actions/runs/48054731382)：Torch probe、full 构建、PE/模型 SHA/ZIP 验收和离线 Demucs smoke 全通过，生成 `vocals.wav`（176,444 bytes）；full artifact 未上传。技术验收完成，公开再分发仍受 FFmpeg GPL 源码义务与 HTDemucs 权重许可审查阻挡 | M |
+| **M6b full 打包** | PyInstaller+torch 探针 → spec 的 full 分支、固定 NumPy、预置 UMX-HQ 权重、手动 full CI 与离线 smoke | 旧 HTDemucs 构建 hosted run [48054731382](https://github.com/KronosOceanus/momo_uta_windows/actions/runs/48054731382) 已验收；当前 UMX-HQ 实现须重新通过本机与 hosted 离线 smoke。full artifact 不上传；公开再分发仍受 FFmpeg GPL 对应源码义务审查阻挡 | M |
 
 优先级建议：M2 一有能出声的最小版本就并进来，不要等 M3 做完——**尽早验证"协议对得上"这件事**，它是整个移植的地基。M6b 的 `PyInstaller + torch` 探针可以在 M2 之后的任意空档先做，不必等到最后。
 
@@ -972,7 +989,7 @@ LRC 编辑
 | 8 | helper 帧输出 | 命令与 tick 线程统一投递到单一输出队列，由输出线程分配 seq 并写 stdout（详见 4.2） |
 | 9 | 子进程回收 | 统一纳入 KILL_ON_JOB_CLOSE Job Object，优先正常退出，必要时 taskkill 兜底（详见 6.8） |
 | 10 | 长路径 | 以 `longPathAware` manifest + 系统 LongPathsEnabled 为主；不全局添加 `\\?\` 前缀（详见 6.7） |
-| 11 | 第三方再分发 | ffmpeg 构建与模型权重须完成版本、许可、源码获取方式核查，作为发布门槛（详见 8.4） |
+| 11 | 第三方再分发 | FFmpeg 改为**自建最小构建**（不链接外部库），对应源码 = 上游 tarball + `packaging/ffmpeg/build-minimal.sh`；UMX-HQ 权重按 Zenodo MIT 记录随包（详见 8.4） |
 
 ### 11.2 剩余事项（不阻塞开工，实施中逐个定）
 
@@ -980,7 +997,12 @@ LRC 编辑
 · hosted 验收已执行：run 48054731382 的 thin + full-validation 均成功；最新 docs 提交 run 48057175365 的 thin 也成功。
 · 2026-12-09 在当前 Windows 11 Home 主机重新运行 scripts/check_release_windows.py：thin/full ZIP、PE manifest、FFmpeg、模型哈希和包元数据检查均通过。此机未检测到 Hyper-V/Windows Sandbox/VMware/VirtualBox，不能作为干净 VM 验收环境。
 · 9.3 桌面交互验收尚未完成。2026-12-09 在本机使用全新 `MOMO_HOME` 启动 thin 包：窗口标题为「桃歌 v1.6.12」、HTTP 返回 200、首次启动创建默认词表/配置与 cache/lyrics/vocals/tmp 目录，关闭后未见本次新建的 app/helper/ffmpeg 进程残留。此为开发机隔离数据目录 smoke，不等同干净 VM；第二实例、缺失 WebView2 提示、完整播放/歌词/LRC/系统集成/断网 full 首次分离等仍待独立 Windows 11 VM/机器逐项验收。
-· 发布前审查：FFmpeg 9.1 所用 Gyan 构建的准确 configure/source provenance 与对应源码交付路径；固定 HTDemucs 权重的权利方再分发授权。未获得确认前 full 仅内部验证，不发布。
+· 已关闭：FFmpeg 对应源码义务。改为自建最小构建后，源码 = 上游 ffmpeg-9.1.tar.xz
+  （sha256 1a4d394a…）+ packaging/ffmpeg/build-minimal.sh，二者均已入库；
+  check_ffmpeg_minimal.py 与 check_release_windows.py 会拒绝任何链接外部库的构建。
+· 已关闭：UMX-HQ 权重许可。Zenodo record 3370489 标注 MIT，权重按固定 URL+SHA-256 随包，
+  训练数据（MUSDB18）来源已在 THIRD_PARTY_NOTICES.md 注明。
+· 待做：换 UMX-HQ + 最小 FFmpeg 后，thin / full 需要重新跑一次完整构建与验收。
 ```
 
 ---

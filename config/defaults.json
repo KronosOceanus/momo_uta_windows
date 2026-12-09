@@ -49,7 +49,7 @@
   "waveform": {
     "_note": "波形峰值生成。rate/step 会进入缓存键，改了旧缓存自动失效重建。",
     "rate": 8000,
-    "step": 0.02,
+    "step": 0.005,
     "timeout_s": 60,
     "concurrent": 2
   },

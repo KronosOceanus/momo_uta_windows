@@ -346,7 +346,7 @@ body.lrcedit #wavebar{display:grid}
 #vchip.vinst{border-color:var(--line-strong);color:var(--muted)}
 .vtaskwrap{position:relative;display:inline-flex;align-items:center;gap:4px}
 .hdr .vbg{border-color:var(--line-strong);color:var(--muted);cursor:pointer}
-.vtasks{position:absolute;right:0;top:calc(100% + 6px);width:360px;max-width:calc(100vw - 32px);
+.vtasks{position:absolute;right:0;top:100%;width:360px;max-width:calc(100vw - 32px);
   background:var(--panel);border:1px solid var(--line-strong);border-radius:9px;padding:8px;
   box-shadow:0 10px 28px var(--shadow);z-index:60}
 .vtasks[hidden]{display:none}

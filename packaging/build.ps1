@@ -19,14 +19,15 @@ $OutRoot = Join-Path $Root 'dist\win64'
 $VariantRoot = Join-Path $OutRoot $Variant
 $Name = "momo-uta-$Variant"
 $AppDir = Join-Path $VariantRoot $Name
-$FfmpegZip = Join-Path $Root 'build\ffmpeg-9.1-essentials_build.zip'
-$FfmpegUrl = 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
-$FfmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+$FfmpegVersionPin = '9.1'
+$FfmpegSourceUrl = 'https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz'
+$FfmpegSourceSha256 = '1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433'
+$FfmpegLocal = if ($env:MOMO_FFMPEG) { $env:MOMO_FFMPEG } else { Join-Path $Root 'build\ffmpeg-minimal\ffmpeg.exe' }
 $TorchVersion = '2.7.1+cpu'
-$DemucsVersion = '4.1.0'
+$OpenUnmixVersion = '1.3.0'
 $NumpyVersion = '1.26.4'
-$ModelUrl = 'https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th'
-$ModelSha256 = '8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4'
+$ModelUrl = 'https://zenodo.org/records/3370489/files/vocals-b62c91ce.pth'
+$ModelSha256 = 'b62c91cedbc7a066f1778ead5b5cecb377aa3a46a31af1cce7c5c8769339d083'
 
 $Project = Get-Content -LiteralPath (Join-Path $Root 'pyproject.toml') -Raw
 $VersionMatch = [regex]::Match($Project, '(?m)^version\s*=\s*"([^"]+)"')
@@ -59,55 +60,50 @@ VSVersionInfo(
 "@
 Set-Content -LiteralPath $VersionFile -Value $VersionResource -Encoding utf8
 
-if (-not (Test-Path -LiteralPath $FfmpegZip)) {
-    New-Item -ItemType Directory -Force (Split-Path $FfmpegZip) | Out-Null
-    Invoke-WebRequest -Uri $FfmpegUrl -OutFile $FfmpegZip
+if (-not (Test-Path -LiteralPath $FfmpegLocal)) {
+    throw "Missing minimal FFmpeg build: $FfmpegLocal. Run packaging/ffmpeg/build-minimal.sh in MSYS2, or set MOMO_FFMPEG."
 }
-$ActualHash = (Get-FileHash -LiteralPath $FfmpegZip -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($ActualHash -ne $FfmpegSha256) {
-    Remove-Item -LiteralPath $FfmpegZip -Force
-    throw "FFmpeg SHA-256 mismatch: expected $FfmpegSha256, got $ActualHash"
+$Ffmpeg = Get-Item -LiteralPath $FfmpegLocal
+$FfmpegVersionLine = (& $Ffmpeg.FullName -hide_banner -version | Select-Object -First 1)
+if ($FfmpegVersionLine -notmatch "ffmpeg version $([regex]::Escape($FfmpegVersionPin))(?:[-\s]|$)") {
+    throw "Unexpected FFmpeg build: $FfmpegVersionLine"
 }
-$FfmpegExtract = Join-Path $Root 'build\ffmpeg-9.1'
-if ($Clean -and (Test-Path -LiteralPath $FfmpegExtract)) {
-    Remove-Item -LiteralPath $FfmpegExtract -Recurse -Force
-}
-if (-not (Test-Path -LiteralPath $FfmpegExtract)) {
-    Expand-Archive -LiteralPath $FfmpegZip -DestinationPath $FfmpegExtract
-}
-$Ffmpeg = Get-ChildItem -LiteralPath $FfmpegExtract -Filter 'ffmpeg.exe' -File -Recurse |
-    Select-Object -First 1
-if (-not $Ffmpeg) { throw 'Pinned FFmpeg archive did not contain ffmpeg.exe.' }
-$FfmpegVersion = (& $Ffmpeg.FullName -version | Select-Object -First 1)
-if ($FfmpegVersion -notmatch 'ffmpeg version 9\.1(?:[-\s]|$)') {
-    throw "Unexpected FFmpeg build: $FfmpegVersion"
+# A build that links third-party libraries would extend the GPLv3 corresponding-source
+# obligation to every one of them, so only the self-built minimal binary is accepted.
+$FfmpegConfigureLine = (& $Ffmpeg.FullName -hide_banner -version |
+    Where-Object { $_ -match '^\s*configuration:' } | Select-Object -First 1)
+foreach ($ForbiddenFlag in @('--enable-libx264', '--enable-libx265', '--enable-libxvid',
+                             '--enable-gnutls', '--enable-libzimg', '--enable-libass',
+                             '--enable-libvpx', '--enable-libaom', '--enable-libopus')) {
+    if ($FfmpegConfigureLine -like "*$ForbiddenFlag*") {
+        throw "Bundled FFmpeg links $ForbiddenFlag; rebuild it with packaging/ffmpeg/build-minimal.sh."
+    }
 }
 
 if ($Variant -eq 'full') {
     $FullDependencyCheck = @'
 from importlib.metadata import version
-import numpy, torch, torchaudio
+import numpy, openunmix, torch, torchaudio
 assert numpy.__version__ == '1.26.4', numpy.__version__
 assert torch.__version__ == '2.7.1+cpu', torch.__version__
 assert torchaudio.__version__ == '2.7.1+cpu', torchaudio.__version__
-assert version('demucs') == '4.1.0', version('demucs')
+assert version('openunmix') == '1.3.0', version('openunmix')
 assert not torch.cuda.is_available()
-print(f'numpy={numpy.__version__} torch={torch.__version__} torchaudio={torchaudio.__version__} demucs={version("demucs")}')
+print(f'numpy={numpy.__version__} torch={torch.__version__} torchaudio={torchaudio.__version__} openunmix={version("openunmix")}')
 '@
     $FullDependencyCheck | & $Python -
-    if ($LASTEXITCODE -ne 0) { throw 'Full build requires torch/torchaudio 2.7.1+cpu and demucs 4.1.0.' }
-    $ModelArchive = Join-Path $Root 'build\955717e8-8726e21a.th'
+    if ($LASTEXITCODE -ne 0) { throw 'Full build requires torch/torchaudio 2.7.1+cpu, openunmix 1.3.0, and numpy 1.26.4.' }
+    $ModelArchive = Join-Path $Root 'build\vocals-b62c91ce.pth'
     if (-not (Test-Path -LiteralPath $ModelArchive)) {
         Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelArchive
     }
     $ActualModelHash = (Get-FileHash -LiteralPath $ModelArchive -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($ActualModelHash -ne $ModelSha256) {
-        throw "HTDemucs checkpoint SHA-256 mismatch: expected $ModelSha256, got $ActualModelHash"
+        throw "UMX-HQ checkpoint SHA-256 mismatch: expected $ModelSha256, got $ActualModelHash"
     }
-    $ModelDir = Join-Path $Root 'build\models\htdemucs'
+    $ModelDir = Join-Path $Root 'build\models\umxhq'
     New-Item -ItemType Directory -Force $ModelDir | Out-Null
-    Copy-Item -LiteralPath $ModelArchive -Destination (Join-Path $ModelDir '955717e8-8726e21a.th') -Force
-    "models: ['955717e8']" | Set-Content -LiteralPath (Join-Path $ModelDir 'htdemucs.yaml') -Encoding ascii
+    Copy-Item -LiteralPath $ModelArchive -Destination (Join-Path $ModelDir 'vocals-b62c91ce.pth') -Force
 }
 
 $CMakeBuild = Join-Path $Root 'build\momo-audio-win-release'
@@ -176,9 +172,11 @@ $FfmpegBuildConfig = (@($BuildConfOutput | ForEach-Object {
     else { $_.ToString() }
 }) -join [Environment]::NewLine)
 @(
-    'FFmpeg 9.1 essentials build configuration'
-    "Source archive: $FfmpegUrl"
-    "Source archive SHA-256: $FfmpegSha256"
+    "momo uta minimal FFmpeg build (FFmpeg $FfmpegVersionPin)"
+    "Source tarball: $FfmpegSourceUrl"
+    "Source SHA-256: $FfmpegSourceSha256"
+    "Build script: packaging/ffmpeg/build-minimal.sh"
+    "Corresponding source: the unmodified upstream tarball above plus that build script."
     ''
     $FfmpegBuildConfig
 ) | Set-Content -LiteralPath (Join-Path $AppDir 'licenses\ffmpeg-buildconf.txt') -Encoding utf8
@@ -190,14 +188,15 @@ $Meta = [ordered]@{
     version = $Version
     variant = $Variant
     architecture = 'x64'
-    ffmpeg = $FfmpegVersion
-    ffmpeg_archive_sha256 = $FfmpegSha256
+    ffmpeg = $FfmpegVersionLine
+    ffmpeg_source_url = $FfmpegSourceUrl
+    ffmpeg_source_sha256 = $FfmpegSourceSha256
     ffmpeg_binary_sha256 = (Get-FileHash -LiteralPath $Ffmpeg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     torch = if ($Variant -eq 'full') { $TorchVersion } else { $null }
     torchaudio = if ($Variant -eq 'full') { $TorchVersion } else { $null }
-    demucs = if ($Variant -eq 'full') { $DemucsVersion } else { $null }
+    openunmix = if ($Variant -eq 'full') { $OpenUnmixVersion } else { $null }
     numpy = if ($Variant -eq 'full') { $NumpyVersion } else { $null }
-    htdemucs_sha256 = if ($Variant -eq 'full') { $ModelSha256 } else { $null }
+    umxhq_sha256 = if ($Variant -eq 'full') { $ModelSha256 } else { $null }
     build_commit = (git rev-parse --short HEAD)
 }
 $Meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $AppDir 'BUILD-INFO.json') -Encoding utf8

@@ -1,0 +1,6 @@
+# Shell scripts must keep LF so they run inside MSYS2 / Git Bash on Windows.
+*.sh text eol=lf
+
+# Batch files must stay CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf

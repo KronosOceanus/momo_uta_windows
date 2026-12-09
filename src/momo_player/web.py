@@ -47,5 +47,6 @@ def page(nonce: str = "") -> str:
     inject = (f'<script{n}>window.__CFG = {cfg};'
               f'{token_js}'
               f'window.__MOMO_CONFIG_WARNING = {warning};'
-              f'window.__MOMO_TOOL_WARNING = {tool_warning};</script>\n')
+              f'window.__MOMO_TOOL_WARNING = {tool_warning};'
+              f'window.__MOMO_VERSION = {json.dumps(__version__)};</script>\n')
     return html.replace("<head>", "<head>\n" + inject, 1)

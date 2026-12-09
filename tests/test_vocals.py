@@ -57,6 +57,41 @@ class TestVocalStats(unittest.TestCase):
                 self.assertTrue(st["has_vocals"])
 
 
+class TestVocalCompletionResult(unittest.TestCase):
+    def test_worker_completion_preserves_analysis_metadata_on_ticket(self):
+        uid = "result-uid"
+        ticket = vocals_mod.Ticket(uid)
+        ticket._state = {"state": "queued", "since": 0}
+        metadata = {"model": "umxhq", "created": 2, "has_vocals": False,
+                    "duration": 12.0, "ratio": 0.01}
+
+        class OneItemQueue:
+            def __init__(self):
+                self.item = (ticket, "audio")
+
+            def get(self):
+                if self.item is None:
+                    raise StopIteration
+                item, self.item = self.item, None
+                return item
+
+            def task_done(self):
+                pass
+
+        states = {uid: ticket}
+        with patch.object(vocals_mod, "_queue", OneItemQueue()), \
+             patch.object(vocals_mod, "_states", states), \
+             patch.object(vocals_mod, "_separate", return_value=metadata):
+            with self.assertRaises(StopIteration):
+                vocals_mod._run()
+            result = vocals_mod.status(uid, ticket=ticket)
+
+        self.assertEqual(result["state"], "done")
+        self.assertFalse(result["has_vocals"])
+        self.assertEqual(result["model"], "umxhq")
+        self.assertEqual(result["ratio"], 0.01)
+
+
 class TestVocalCancel(unittest.TestCase):
     def test_cancel_queued_task_and_retry_stale_entry_is_ignored(self):
         from queue import Queue
@@ -125,6 +160,20 @@ class TestVocalCancel(unittest.TestCase):
                 self.assertEqual(vocals_mod.status("uid")["state"], "canceled")
 
 
+class TestUMXCacheVersion(unittest.TestCase):
+    def test_old_demucs_cache_is_invalidated_when_bundled_umx_is_active(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            d = root / "uid"
+            d.mkdir()
+            (d / "meta.json").write_text('{"model":"htdemucs","has_vocals":true}', encoding="utf-8")
+            with patch.object(vocals_mod, "VOCALS", root), \
+                 patch.object(vocals_mod, "_use_umxhq", return_value=True):
+                self.assertIsNone(vocals_mod.meta("uid"))
+                (d / "meta.json").write_text('{"model":"umxhq","has_vocals":true}', encoding="utf-8")
+                self.assertEqual(vocals_mod.meta("uid")["model"], "umxhq")
+
+
 class TestBundledDemucsModel(unittest.TestCase):
     def test_model_repo_argument_is_added_only_when_bundled(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -139,6 +188,18 @@ class TestBundledDemucsModel(unittest.TestCase):
 
 
 class TestVocalTimeout(unittest.TestCase):
+    def test_low_priority_process_uses_below_normal_windows_class(self):
+        from unittest.mock import Mock
+        proc = Mock()
+        proc.returncode = 0
+        proc.poll.return_value = 0
+        proc.wait.return_value = 0
+        with patch.object(vocals_mod.os, "name", "nt"), \
+             patch.object(vocals_mod.WIN_CONSOLE, "popen", return_value=proc) as spawn:
+            vocals_mod._run_process(["worker"], timeout=1, low_priority=True)
+        self.assertEqual(spawn.call_args.kwargs["creationflags"],
+                         vocals_mod.WIN_CONSOLE.CREATE_BELOW_NORMAL_PRIORITY_CLASS)
+
     def test_begin_commit_callback_can_reject_before_cache_publish(self):
         from unittest.mock import Mock
         with tempfile.TemporaryDirectory() as tmp:
@@ -156,6 +217,7 @@ class TestVocalTimeout(unittest.TestCase):
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
                  patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
                  patch.object(vocals_mod, "installed", return_value=True), \
+                 patch.object(vocals_mod, "_use_umxhq", return_value=False), \
                  patch.object(vocals_mod, "_demucs_cmd", return_value=["demucs"]), \
                  patch.object(vocals_mod.TOOLS, "find_tool", return_value="ffmpeg"), \
                  patch.object(vocals_mod, "_run_process", side_effect=fake_run), \

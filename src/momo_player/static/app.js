@@ -230,7 +230,7 @@ function boot() {
   booted = true;
   window.addEventListener('pagehide', disposePage);
   const update = mountUpdate({
-    api, done: ui.done,
+    api, done: ui.done, version: window.__MOMO_VERSION || '',
     async openUrl(url){
       const desktop = desktopApi();
       if(desktop?.open_url) return desktop.open_url(url);
@@ -278,6 +278,7 @@ function boot() {
   host.bind({
     ...saveWorkflows, done: ui.done, mediaPrev: () => player.stepSong(-1), mediaNext: () => player.stepSong(1),
     mediaToggle: player.togglePlayPause, checkUpdate: update.check,
+    showAbout: update.about,
   });
   installDemoApi(() => createDemoApi({
     libraryItems: library.listSongs, viewedSongUid: () => lyrics.song()?.uid, viewMatching: isMatching,

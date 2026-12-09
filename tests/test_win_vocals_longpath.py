@@ -39,6 +39,7 @@ class TestWindowsVocalsLongPath(unittest.TestCase):
             with patch.object(vocals, "VOCALS", vocal_root), \
                  patch.object(vocals, "TMP_ROOT", temp_root), \
                  patch.object(vocals, "installed", return_value=True), \
+                 patch.object(vocals, "_use_umxhq", return_value=False), \
                  patch.object(vocals, "_demucs_cmd", return_value=["demucs"]), \
                  patch.object(vocals, "_run_process", side_effect=run), \
                  patch.object(vocals.TOOLS, "find_tool", return_value="ffmpeg.exe"), \
