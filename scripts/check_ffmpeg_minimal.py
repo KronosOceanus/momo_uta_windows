@@ -61,7 +61,8 @@ def listed_names(exe: Path, flag: str, leading: str) -> set[str]:
     for line in result.stdout.decode("utf-8", "replace").splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[0].startswith(leading):
-            names.add(parts[1])
+            # FFmpeg lists aliases comma-separated: "mov,mp4,m4a,3gp,3g2,mj2".
+            names.update(alias for alias in parts[1].split(",") if alias)
     return names
 
 
