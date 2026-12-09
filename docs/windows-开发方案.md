@@ -963,7 +963,7 @@ LRC 编辑
 ```text
 · hosted 验收已执行：run 48054731382 的 thin + full-validation 均成功；最新 docs 提交 run 48057175365 的 thin 也成功。
 · 2026-12-09 在当前 Windows 11 Home 主机重新运行 scripts/check_release_windows.py：thin/full ZIP、PE manifest、FFmpeg、模型哈希和包元数据检查均通过。此机未检测到 Hyper-V/Windows Sandbox/VMware/VirtualBox，不能作为干净 VM 验收环境。
-· 9.3 的桌面交互验收尚未完成：需在独立干净 Windows 11 VM/机器逐项检查启动、WebView2、播放与歌词/LRC、系统集成、断网 full 分离及退出进程回收。当前用户环境已有 momo-uta full 实例运行；本轮为避免干扰现有实例，没有强行再启动 thin/重置数据。
+· 9.3 桌面交互验收尚未完成。2026-12-09 在本机使用全新 `MOMO_HOME` 启动 thin 包：窗口标题为「桃歌 v1.6.12」、HTTP 返回 200、首次启动创建默认词表/配置与 cache/lyrics/vocals/tmp 目录，关闭后未见本次新建的 app/helper/ffmpeg 进程残留。此为开发机隔离数据目录 smoke，不等同干净 VM；第二实例、缺失 WebView2 提示、完整播放/歌词/LRC/系统集成/断网 full 首次分离等仍待独立 Windows 11 VM/机器逐项验收。
 · 发布前审查：FFmpeg 9.1 所用 Gyan 构建的准确 configure/source provenance 与对应源码交付路径；固定 HTDemucs 权重的权利方再分发授权。未获得确认前 full 仅内部验证，不发布。
 ```
 
