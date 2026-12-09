@@ -44,7 +44,7 @@ packaging/ffmpeg/build-minimal.sh
 需要 MSYS2（MINGW64）环境：
 
 ```bash
-pacman -S --needed mingw-w64-x86_64-gcc make tar xz diffutils curl
+pacman -S --needed mingw-w64-x86_64-gcc mingw-w64-x86_64-nasm make tar xz diffutils curl
 ./packaging/ffmpeg/build-minimal.sh
 ```
 

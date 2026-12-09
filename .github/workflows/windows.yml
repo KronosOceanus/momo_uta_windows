@@ -34,6 +34,7 @@ jobs:
           update: false
           install: >-
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-nasm
             make
             tar
             xz
@@ -99,6 +100,7 @@ jobs:
           update: false
           install: >-
             mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-nasm
             make
             tar
             xz
