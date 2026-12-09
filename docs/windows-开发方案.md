@@ -919,6 +919,22 @@ LRC 编辑
   □ 主进程崩溃后 helper 与 ffmpeg 也不残留（Job Object 生效）
 ```
 
+#### 9.4 干净 Windows 实机验收记录
+
+先在独立 Windows 11 x64 VM/干净机器中解压候选 ZIP；记录 Windows build、WebView2 Runtime 版本、包变体与 SHA-256。首次启动前断网状态按 9.3 检查默认数据目录、WebView2 引导、窗口/托盘/单实例；网络可用时完成播放/歌词/LRC/曲库操作；full 首次分离前再次断网并确认 torch 缓存位于 `%LOCALAPPDATA%\momo uta\data\cache\torch`。逐项填通过/失败/不适用和证据，失败项不可只依据开发机或 hosted runner 冒充通过。
+
+| 项目 | 结果（通过/失败/未测） | 复现步骤/证据 |
+|---|---|---|
+| Windows build / WebView2 Runtime / ZIP SHA-256 |  |  |
+| 首启数据初始化、第二实例、托盘、关闭后继续播放 |  |  |
+| 六种格式、变速变调、循环、播放列表与切换 |  |  |
+| 歌词匹配/编辑、LRC 波形/保存/恢复、曲库导入导出 |  |  |
+| thin 无 Demucs 提示、有 Demucs 任务队列 |  |  |
+| full 断网首次分离、torch 缓存落点 |  |  |
+| 中文/超长/空格路径、热键、退出握手与崩溃回收 |  |  |
+| 播放偶发爆音（音源/格式/设备/复现频率） |  |  |
+| 退出后残余声音时长（同时记录主进程/helper 退出时间） |  |  |
+
 ---
 
 ## 10. 里程碑
