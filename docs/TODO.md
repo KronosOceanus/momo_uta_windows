@@ -96,11 +96,12 @@
 
 #### 7. Windows 界面字体粗细不一致
 
-- 状态：⬜ 待排查（本次只记录，不调整样式）
+- 状态：🟨 修复已实现，待 Windows WebView2 实机视觉验收
 - 现象：Windows 11 打包版中，歌词、注音、中文翻译及拉丁文字看起来粗细不一；见用户 2026-12-08 截图。
-- 初步判断：当前全局字体栈是 `-apple-system, "Hiragino Sans", sans-serif`（`src/momo_player/static/player.css`），前两项是 macOS 字体名，Windows WebView2 上通常不可用；日文、中文和拉丁字符会各自回退到不同字体/字重。另有歌词非当前行使用 `--muted`、当前行使用 `--fg` 的有意颜色区别，可能加重粗细观感，但 CSS 的歌词行本身未显式加粗。
-- 后续排查：在 Windows WebView2 检查实际字体回退/计算样式；比较同一日文汉字、假名、注音和中译；区分字体字形造成的视觉差异与 `.ln` 当前/非当前行颜色差异。
-- 处理方向：确认根因后再评估平台字体栈（例如 Windows 日文字体优先、中文字体回退）或统一字重/渲染；保留 macOS 当前呈现。
+- 根因判断：全局字体栈原先以 `-apple-system, "Hiragino Sans"`（macOS 字体名）开头；Windows WebView2 无法使用这些字体，因而落到通用 `sans-serif` 和按字符的系统字体回退，日文/汉字/拉丁字形可能来自不同字体。歌词 CSS 没有统一指定一个可跨平台的系统字体；颜色/字号差异会影响观感，但没有发现普通歌词被显式设为粗体。
+- 修复：`body` 字体栈改为 `system-ui, -apple-system, "Hiragino Sans", sans-serif`，优先选择平台 UI 字体；Windows 使用其系统字体与 `lang="ja"` 的日文回退，macOS 仍保留原生 system UI/Hiragino 回退。
+- 后续验收：在 Windows WebView2 的 Rendered Fonts/实际渲染字体中检查拉丁字母、假名、汉字、注音和中译；比较同字号、正常字重的字形，并确认当前/非当前行颜色不会造成误判。
+- 回归：本地架构检查、JS 检查、pyflakes、Python unittest（647 项，24 skip）和 Node 测试（212 项）通过；仍须等 hosted Windows 包构建，并做截图中的真实设备视觉复核。
 - 验收：日文、中文、假名注音、罗马字在同一视觉层级下字重协调；当前/非当前行仍可区分，编辑/播放布局无回归。
 
 #### 8. Windows 应用顶栏重复显示「桃歌」

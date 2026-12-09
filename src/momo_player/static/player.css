@@ -28,7 +28,7 @@
   --a:var(--accent);--c:var(--amber);--dim:var(--muted);
 }
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,"Hiragino Sans",sans-serif;display:flex;height:100vh}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;display:flex;height:100vh}
 aside{width:270px;border-right:1px solid var(--line);overflow:hidden;flex:0 0 270px;display:flex;flex-direction:column;min-height:0}
 #list{flex:1;min-height:0;overflow:auto}
 aside input{position:sticky;top:0;z-index:5;width:100%;padding:9px 12px;background:var(--input-2);color:var(--fg);border:0;border-bottom:1px solid var(--line);font-size:13px;font-family:inherit}
