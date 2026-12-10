@@ -94,8 +94,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check_full_smoke_windows.py `
             --exe dist/win64/full/momo-uta-full/momo-uta-full.exe `
-            --weights dist/win64/full/momo-uta-full/_internal/models/umxhq/vocals-b62c91ce.pth `
-            --output build/full-smoke-vocals.wav --log build/full-smoke.log
+            --repo dist/win64/full/momo-uta-full/_internal/models/htdemucs `
+            --output build/full-smoke-output --log build/full-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Bundled FFmpeg is the pinned Gyan 9.1 build; publishing requires delivering
       # its corresponding source (see THIRD_PARTY_NOTICES.md / docs 8.4).

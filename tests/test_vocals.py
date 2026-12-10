@@ -62,7 +62,7 @@ class TestVocalCompletionResult(unittest.TestCase):
         uid = "result-uid"
         ticket = vocals_mod.Ticket(uid)
         ticket._state = {"state": "queued", "since": 0}
-        metadata = {"model": "umxhq", "created": 2, "has_vocals": False,
+        metadata = {"model": "htdemucs", "created": 2, "has_vocals": False,
                     "duration": 12.0, "ratio": 0.01}
 
         class OneItemQueue:
@@ -88,7 +88,7 @@ class TestVocalCompletionResult(unittest.TestCase):
 
         self.assertEqual(result["state"], "done")
         self.assertFalse(result["has_vocals"])
-        self.assertEqual(result["model"], "umxhq")
+        self.assertEqual(result["model"], "htdemucs")
         self.assertEqual(result["ratio"], 0.01)
 
 
@@ -160,18 +160,18 @@ class TestVocalCancel(unittest.TestCase):
                 self.assertEqual(vocals_mod.status("uid")["state"], "canceled")
 
 
-class TestUMXCacheVersion(unittest.TestCase):
-    def test_old_demucs_cache_is_invalidated_when_bundled_umx_is_active(self):
+class TestVocalCacheModel(unittest.TestCase):
+    def test_cache_for_current_demucs_model_is_accepted_and_other_model_is_ignored(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             d = root / "uid"
             d.mkdir()
-            (d / "meta.json").write_text('{"model":"htdemucs","has_vocals":true}', encoding="utf-8")
-            with patch.object(vocals_mod, "VOCALS", root), \
-                 patch.object(vocals_mod, "_use_umxhq", return_value=True):
+            meta_path = d / "meta.json"
+            with patch.object(vocals_mod, "VOCALS", root):
+                meta_path.write_text('{"model":"htdemucs","has_vocals":true}', encoding="utf-8")
+                self.assertEqual(vocals_mod.meta("uid")["model"], "htdemucs")
+                meta_path.write_text('{"model":"umxhq","has_vocals":true}', encoding="utf-8")
                 self.assertIsNone(vocals_mod.meta("uid"))
-                (d / "meta.json").write_text('{"model":"umxhq","has_vocals":true}', encoding="utf-8")
-                self.assertEqual(vocals_mod.meta("uid")["model"], "umxhq")
 
 
 class TestBundledDemucsModel(unittest.TestCase):
@@ -217,7 +217,6 @@ class TestVocalTimeout(unittest.TestCase):
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
                  patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
                  patch.object(vocals_mod, "installed", return_value=True), \
-                 patch.object(vocals_mod, "_use_umxhq", return_value=False), \
                  patch.object(vocals_mod, "_demucs_cmd", return_value=["demucs"]), \
                  patch.object(vocals_mod.TOOLS, "find_tool", return_value="ffmpeg"), \
                  patch.object(vocals_mod, "_run_process", side_effect=fake_run), \

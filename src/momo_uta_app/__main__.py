@@ -57,12 +57,6 @@ def _wait_for_shutdown(window, attempt: int, timeout: float = 5.0) -> bool | Non
     return result["ok"]
 
 
-def _run_umx() -> None:
-    """full 包内置 UMX-HQ 子进程入口，不启动窗口。"""
-    from momo_uta_app.umx_worker import main as umx_main
-    raise SystemExit(umx_main(sys.argv[2:]))
-
-
 def _run_demucs() -> None:
     """thin/开发环境兼容的 Demucs 子进程入口，不启动窗口。"""
     import importlib
@@ -648,9 +642,7 @@ if __name__ == "__main__":
     # PyInstaller 子进程需在入口处分流，否则会重新启动主窗口。
     import multiprocessing
     multiprocessing.freeze_support()
-    if len(sys.argv) > 1 and sys.argv[1] == "--momo-umx":
-        _run_umx()
-    elif len(sys.argv) > 1 and sys.argv[1] == "--momo-demucs":
+    if len(sys.argv) > 1 and sys.argv[1] == "--momo-demucs":
         _run_demucs()
     else:
         main(demo=("--demo" in sys.argv or "--demo-auto" in sys.argv),

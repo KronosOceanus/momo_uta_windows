@@ -3,7 +3,7 @@ const test = require('node:test');
 const vm = require('node:vm');
 const {loadModule} = require('./helpers/frontend.cjs');
 
-async function fixture() {
+async function fixture(waitTimeoutMs=1205000) {
   const chip = {hidden:true, textContent:'', classes:new Set(), classList:{
     toggle(name, enabled){ if(enabled) chip.classes.add(name); else chip.classes.delete(name); },
   }};
@@ -13,13 +13,16 @@ async function fixture() {
   });
   const module = await loadModule(context, 'vocals.js');
   const viewed = {uid:'u1', title:'song'};
+  let waitOptions;
   const vocals = module.createVocals({
     autoStart:true,
+    waitTimeoutMs,
     viewedSong:()=>viewed,
     librarySongTitle:()=>'',
     viewMode:()=> 'lrc',
     api:async path=>path==='/api/jobs' ? {id:'job1',state:'queued'} : {ok:true},
-    waitJob:async(_id,onState)=>{
+    waitJob:async(_id,onState,opts)=>{
+      waitOptions=opts;
       const result={state:'done',has_vocals:true,created:2};
       onState({id:'job1',uid:'u1',state:'done',stage:'done',result});
       return {state:'done',result};
@@ -27,7 +30,7 @@ async function fixture() {
     loadWave:()=>{},
     done:()=>{},
   });
-  return {vocals, chip};
+  return {vocals, chip, get waitOptions(){ return waitOptions; }};
 }
 
 test('late cached song payload cannot roll back a completed vocal result', async()=>{
@@ -37,6 +40,14 @@ test('late cached song payload cannot roll back a completed vocal result', async
   assert.equal(chip.textContent,'有人声');
   vocals.vocals.showSong({uid:'u1',vocals:{state:'done',has_vocals:false,created:1}});
   assert.equal(chip.textContent,'有人声');
+});
+
+test('vocal completion wait uses the queue and runtime deadline', async()=>{
+  const ctx=await fixture((600+600+5)*1000);
+  ctx.vocals.vocals.showSong({uid:'u1',vocals:{state:'none'}});
+  await ctx.vocals.startVocals('u1');
+  assert.equal(ctx.waitOptions.timeoutMs,1205000);
+  assert.equal(ctx.chip.textContent,'有人声');
 });
 
 test('hover on an active chip reconciles a missing job before opening the task panel', async()=>{

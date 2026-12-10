@@ -85,8 +85,7 @@ def meta(uid: str) -> dict | None:
     out = FS.read_json(m, None)
     if not isinstance(out, dict):
         return None
-    expected_model = "umxhq" if _use_umxhq() else MODEL
-    return out if out.get("model", expected_model) == expected_model else None
+    return out if out.get("model", MODEL) == MODEL else None
 
 
 def _snapshot(ticket: Ticket, uid: str, *, include_ticket: bool = False) -> dict:
@@ -278,18 +277,7 @@ def _run() -> None:
 
 
 def installed() -> bool:
-    return TOOLS.umxhq_available() or TOOLS.demucs_available()
-
-
-def _use_umxhq() -> bool:
-    return TOOLS.umxhq_available()
-
-
-def _umx_cmd() -> list[str]:
-    """full 包走隔离子进程；开发环境通过当前 Python 启动同一 worker。"""
-    if getattr(sys, "frozen", False):
-        return [sys.executable, "--momo-umx"]
-    return [sys.executable, "-m", "momo_uta_app.umx_worker"]
+    return TOOLS.demucs_available()
 
 
 def _demucs_cmd() -> list[str]:
@@ -354,7 +342,7 @@ def _bundled_model_repo_args() -> list[str]:
 
 def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
     if not installed():
-        raise RuntimeError("未找到可用的人声分离器（full 包内置 UMX-HQ，thin 可配置外部 Demucs）")
+        raise RuntimeError("未找到可用的 Demucs（full 包内置，thin 可配置外部命令）")
     d, wav, meta_path = paths(uid)
     TMP_ROOT.mkdir(parents=True, exist_ok=True)
     tmp = TMP_ROOT / f"{uid}-{os.getpid()}-{int(time.time() * 1000)}"
@@ -370,44 +358,19 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
         torch_home = CACHE / "torch"
         torch_home.mkdir(parents=True, exist_ok=True)
         env["TORCH_HOME"] = str(torch_home)
-        if _use_umxhq():
-            mixture = tmp / "umxhq-input.wav"
-            r = _run_process([ffmpeg, "-y", "-v", "quiet", "-i", audio,
-                              "-ac", "2", "-ar", "44100", "-c:a", "pcm_s16le",
-                              str(mixture)],
-                             timeout=float(VC["run_timeout_s"]),
-                             timeout_message="UMX-HQ 输入转码超时", uid=uid, ticket=ticket)
-            if _is_canceled(uid, ticket):
-                raise Cancelled()
-            if r.returncode != 0 or not mixture.is_file():
-                raise RuntimeError("UMX-HQ 输入转为 44.1 kHz 立体声失败")
-            src = tmp / "umxhq-vocals.wav"
-            weights = BUNDLE / "models" / "umxhq" / "vocals-b62c91ce.pth"
-            cmd = _umx_cmd() + ["--input", str(mixture), "--output", str(src),
-                                "--weights", str(weights), "--threads", "2"]
-            r = _run_process(cmd, env=env, timeout=float(VC["run_timeout_s"]),
-                             timeout_message="UMX-HQ 人声分离超时", uid=uid, ticket=ticket,
-                             low_priority=True)
-            if _is_canceled(uid, ticket):
-                raise Cancelled()
-            if r.returncode != 0 or not src.is_file():
-                raise RuntimeError((r.stderr or r.stdout or "UMX-HQ 分离失败")[-400:])
-            model_name = "umxhq"
-        else:
-            model_repo_args = _bundled_model_repo_args()
-            cmd = _demucs_cmd() + ["--two-stems=vocals", "-n", MODEL, "-o", str(tmp),
-                                    *model_repo_args, audio]
-            r = _run_process(cmd, env=env, timeout=float(VC["run_timeout_s"]),
-                             timeout_message="人声分离执行超时", uid=uid, ticket=ticket,
-                             low_priority=True)
-            if _is_canceled(uid, ticket):
-                raise Cancelled()
-            if r.returncode != 0:
-                raise RuntimeError((r.stderr or r.stdout or "demucs 失败")[-400:])
-            src = next(tmp.rglob("vocals.wav"), None) or next(tmp.rglob("vocals.*"), None)
-            if not src:
-                raise RuntimeError("demucs 没有产出 vocals 文件")
-            model_name = MODEL
+        model_repo_args = _bundled_model_repo_args()
+        cmd = _demucs_cmd() + ["--two-stems=vocals", "-n", MODEL, "-o", str(tmp),
+                               *model_repo_args, audio]
+        r = _run_process(cmd, env=env, timeout=float(VC["run_timeout_s"]),
+                         timeout_message="人声分离执行超时", uid=uid, ticket=ticket,
+                         low_priority=True)
+        if _is_canceled(uid, ticket):
+            raise Cancelled()
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or r.stdout or "demucs 失败")[-400:])
+        src = next(tmp.rglob("vocals.wav"), None) or next(tmp.rglob("vocals.*"), None)
+        if not src:
+            raise RuntimeError("demucs 没有产出 vocals 文件")
 
         if _is_canceled(uid, ticket):
             raise Cancelled()
@@ -427,7 +390,7 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
         if _is_canceled(uid, ticket):
             raise Cancelled()
         now = int(time.time())
-        m = {"model": model_name, "created": now, "last_used": now,
+        m = {"model": MODEL, "created": now, "last_used": now,
              "duration": stats["duration"], "ratio": stats["ratio"],
              "floor": stats["floor"], "threshold": stats["threshold"],
              "has_vocals": stats["ratio"] >= MIN_RATIO}

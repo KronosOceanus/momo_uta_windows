@@ -1,5 +1,5 @@
 /* 人声任务状态 / 任务列表 / 取消 */
-export function createVocals({autoStart, viewedSong, librarySongTitle, viewMode, api, waitJob, loadWave, done}) {
+export function createVocals({autoStart, waitTimeoutMs, viewedSong, librarySongTitle, viewMode, api, waitJob, loadWave, done}) {
 const state = {
   status: null,
   uid: null,
@@ -190,7 +190,7 @@ async function startVocals(uid){
         paintVStatus();
       }
       paintVCancel();
-    });
+    }, {timeoutMs: waitTimeoutMs});
     state.jobs.delete(job.id);
     jobsRevision++;
     if(!isViewedSong(uid)){ paintVCancel(); return; }

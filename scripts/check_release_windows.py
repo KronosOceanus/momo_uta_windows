@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist" / "win64"
 MANIFEST_NS = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}"
 FFMPEG_ARCHIVE_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
-UMXHQ_SHA256 = "b62c91cedbc7a066f1778ead5b5cecb377aa3a46a31af1cce7c5c8769339d083"
+HTDEMUCS_SHA256 = "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
 TORCH_VERSION = "2.7.1+cpu"
-OPENUNMIX_VERSION = "1.3.0"
+DEMUCS_VERSION = "4.1.0"
 NUMPY_VERSION = "1.26.4"
 
 
@@ -89,16 +89,20 @@ def validate_tree(root: Path, variant: str) -> None:
     if result.returncode or "ffmpeg version 9.1" not in result.stdout:
         raise ValueError(f"unexpected bundled ffmpeg: {result.stdout[:200]}")
     if variant == "full":
-        model = app / "_internal" / "models" / "umxhq" / "vocals-b62c91ce.pth"
-        if not model.is_file():
-            raise ValueError("full package is missing the local UMX-HQ vocals checkpoint")
-        if hashlib.sha256(model.read_bytes()).hexdigest() != UMXHQ_SHA256:
-            raise ValueError("bundled UMX-HQ checkpoint hash mismatch")
+        model_repo = app / "_internal" / "models" / "htdemucs"
+        checkpoint = model_repo / "955717e8-8726e21a.th"
+        model_yaml = model_repo / "htdemucs.yaml"
+        if not checkpoint.is_file() or not model_yaml.is_file():
+            raise ValueError("full package is missing the local htdemucs repository")
+        if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != HTDEMUCS_SHA256:
+            raise ValueError("bundled HTDemucs checkpoint hash mismatch")
+        if "955717e8" not in model_yaml.read_text("ascii"):
+            raise ValueError("invalid local htdemucs.yaml signature")
         if info.get("torch") != TORCH_VERSION or info.get("torchaudio") != TORCH_VERSION:
             raise ValueError("full package Torch version mismatch")
-        if info.get("openunmix") != OPENUNMIX_VERSION or info.get("numpy") != NUMPY_VERSION \
-                or info.get("umxhq_sha256") != UMXHQ_SHA256:
-            raise ValueError("full package Open-Unmix/NumPy/model metadata mismatch")
+        if info.get("demucs") != DEMUCS_VERSION or info.get("numpy") != NUMPY_VERSION \
+                or info.get("htdemucs_sha256") != HTDEMUCS_SHA256:
+            raise ValueError("full package Demucs/NumPy/model metadata mismatch")
         if not list((app / "_internal" / "torch" / "lib").glob("*.dll")):
             raise ValueError("full package is missing torch/lib DLLs")
         third_party_licenses = app / "_internal" / "licenses" / "third-party"
@@ -129,8 +133,10 @@ def main() -> int:
                             f"{prefix}LICENSE", f"{prefix}THIRD_PARTY_NOTICES.md",
                             f"{prefix}README-Windows.txt", f"{prefix}licenses/ffmpeg-buildconf.txt"]
         if variant == "full":
-            required_members.append(
-                f"{prefix}_internal/models/umxhq/vocals-b62c91ce.pth")
+            required_members.extend([
+                f"{prefix}_internal/models/htdemucs/955717e8-8726e21a.th",
+                f"{prefix}_internal/models/htdemucs/htdemucs.yaml",
+            ])
         for relpath in required_members:
             if relpath not in names:
                 raise SystemExit(f"missing archive member: {relpath}")

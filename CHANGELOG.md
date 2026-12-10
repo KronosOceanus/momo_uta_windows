@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.6.14] - 2026-12-10
+
+### 人声分离
+
+- Windows full 变体切回 Demucs 4.1.0 与内置 HTDemucs，移除 UMX-HQ 专属运行路径。
+- 修复长时间人声分离超过通用 60 秒等待期限后，状态标签不再更新的问题；等待预算现在与人声队列和推理时限一致。
+
+### 验证
+
+- Demucs 切换代码路径的 Windows thin/full 本机构建与包检查通过；full 冻结应用离线 HTDemucs smoke 通过。1.6.14 thin 包由推送后的 CI 构建。
+- 人声 UI 回归测试、前端结构检查和 221 项 Node 测试通过。
+- full 仅验证，不公开发布；HTDemucs checkpoint 再分发授权仍待审查。
+
 ## [1.6.12] - 2026-12-07
 
 ### 应用内更新

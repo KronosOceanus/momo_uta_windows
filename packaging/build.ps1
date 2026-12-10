@@ -23,10 +23,10 @@ $FfmpegZip = Join-Path $Root 'build\ffmpeg-9.1-essentials_build.zip'
 $FfmpegUrl = 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
 $FfmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 $TorchVersion = '2.7.1+cpu'
-$OpenUnmixVersion = '1.3.0'
+$DemucsVersion = '4.1.0'
 $NumpyVersion = '1.26.4'
-$ModelUrl = 'https://zenodo.org/records/3370489/files/vocals-b62c91ce.pth'
-$ModelSha256 = 'b62c91cedbc7a066f1778ead5b5cecb377aa3a46a31af1cce7c5c8769339d083'
+$ModelUrl = 'https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th'
+$ModelSha256 = '8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4'
 
 $Project = Get-Content -LiteralPath (Join-Path $Root 'pyproject.toml') -Raw
 $VersionMatch = [regex]::Match($Project, '(?m)^version\s*=\s*"([^"]+)"')
@@ -86,27 +86,28 @@ if ($FfmpegVersion -notmatch 'ffmpeg version 9\.1(?:[-\s]|$)') {
 if ($Variant -eq 'full') {
     $FullDependencyCheck = @'
 from importlib.metadata import version
-import numpy, openunmix, torch, torchaudio
+import numpy, torch, torchaudio
 assert numpy.__version__ == '1.26.4', numpy.__version__
 assert torch.__version__ == '2.7.1+cpu', torch.__version__
 assert torchaudio.__version__ == '2.7.1+cpu', torchaudio.__version__
-assert version('openunmix') == '1.3.0', version('openunmix')
+assert version('demucs') == '4.1.0', version('demucs')
 assert not torch.cuda.is_available()
-print(f'numpy={numpy.__version__} torch={torch.__version__} torchaudio={torchaudio.__version__} openunmix={version("openunmix")}')
+print(f'numpy={numpy.__version__} torch={torch.__version__} torchaudio={torchaudio.__version__} demucs={version("demucs")}')
 '@
     $FullDependencyCheck | & $Python -
-    if ($LASTEXITCODE -ne 0) { throw 'Full build requires torch/torchaudio 2.7.1+cpu, openunmix 1.3.0, and numpy 1.26.4.' }
-    $ModelArchive = Join-Path $Root 'build\vocals-b62c91ce.pth'
+    if ($LASTEXITCODE -ne 0) { throw 'Full build requires torch/torchaudio 2.7.1+cpu and demucs 4.1.0.' }
+    $ModelArchive = Join-Path $Root 'build\955717e8-8726e21a.th'
     if (-not (Test-Path -LiteralPath $ModelArchive)) {
         Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelArchive
     }
     $ActualModelHash = (Get-FileHash -LiteralPath $ModelArchive -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($ActualModelHash -ne $ModelSha256) {
-        throw "UMX-HQ checkpoint SHA-256 mismatch: expected $ModelSha256, got $ActualModelHash"
+        throw "HTDemucs checkpoint SHA-256 mismatch: expected $ModelSha256, got $ActualModelHash"
     }
-    $ModelDir = Join-Path $Root 'build\models\umxhq'
+    $ModelDir = Join-Path $Root 'build\models\htdemucs'
     New-Item -ItemType Directory -Force $ModelDir | Out-Null
-    Copy-Item -LiteralPath $ModelArchive -Destination (Join-Path $ModelDir 'vocals-b62c91ce.pth') -Force
+    Copy-Item -LiteralPath $ModelArchive -Destination (Join-Path $ModelDir '955717e8-8726e21a.th') -Force
+    "models: ['955717e8']" | Set-Content -LiteralPath (Join-Path $ModelDir 'htdemucs.yaml') -Encoding ascii
 }
 
 $CMakeBuild = Join-Path $Root 'build\momo-audio-win-release'
@@ -194,9 +195,9 @@ $Meta = [ordered]@{
     ffmpeg_binary_sha256 = (Get-FileHash -LiteralPath $Ffmpeg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     torch = if ($Variant -eq 'full') { $TorchVersion } else { $null }
     torchaudio = if ($Variant -eq 'full') { $TorchVersion } else { $null }
-    openunmix = if ($Variant -eq 'full') { $OpenUnmixVersion } else { $null }
+    demucs = if ($Variant -eq 'full') { $DemucsVersion } else { $null }
     numpy = if ($Variant -eq 'full') { $NumpyVersion } else { $null }
-    umxhq_sha256 = if ($Variant -eq 'full') { $ModelSha256 } else { $null }
+    htdemucs_sha256 = if ($Variant -eq 'full') { $ModelSha256 } else { $null }
     build_commit = (git rev-parse --short HEAD)
 }
 $Meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $AppDir 'BUILD-INFO.json') -Encoding utf8
