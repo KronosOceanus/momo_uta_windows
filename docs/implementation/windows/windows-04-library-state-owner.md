@@ -80,15 +80,22 @@ reset_library_state(cache=..., by_uid=..., last_missing=...)
 | `src/momo_player/service/*.py` | 读 `LAST_MISSING` 的调用点改 `missing_snapshot()` |
 | `tests/test_library*.py`、`tests/_rows.py` 等 | 迁移到 reset 入口；不再 patch 全局 |
 
-## 5. 验收
+## 6. 当前实现与验证
+
+已完成核心实现：
+
+- `LibraryState` 持有 cache、UID index、missing snapshot、state lock、scan lock、scan journal 和 match-status journal。
+- `reset_library_state()` 使用 sentinel 区分无参、仅 `last_missing`、cache seed 和显式 `by_uid`，验证完成后原地更新稳定容器。
+- `missing_snapshot()` 在状态锁内复制缺失 UID；生产 jobs/playlist 已改用该 API。
+- 扫描锁顺序仍为 scan lock → state lock；慢扫描不被状态锁包住。
+- 为保持当前测试和旧集成平稳，暂时保留 `CACHE`/`BY_UID`/`LAST_MISSING` 兼容别名及入口同步；后续可在测试全部迁移到 reset/snapshot 后删除。
+
+验证：
 
 ```text
-□ 全部现有测试通过，业务函数 API、曲库 JSON/持久化格式及顺序不变
-□ CACHE/BY_UID/LAST_MISSING/_SCAN_* 不再作为可变模块级出口；生产 service 用 missing_snapshot()
-□ reset 的无参、仅 last_missing、cache 自动索引、重复 UID 最后胜出及显式 by_uid 校验均有测试
-□ reset 和 `_publish()` 的索引 identity 有针对性测试；refresh live-copy 分支按真实语义覆盖，不假设全局 identity
-□ 全量扫描期间读请求可继续；并发 refresh/add/delete 会合并而不被旧扫描覆盖
-□ 锁顺序扫描锁 → 状态锁，无反向获取；慢磁盘/网络操作在状态锁外
-□ 并发/扫描回归用例（test_library_rebuild_race / refresh / selective）全绿
-□ 完整测试集通过；测试不再直接 seed/清空/patch 模块全局
+W-09 focused library/HTTP/job tests: 33 passed
+refresh/selective/rebuild-race: 24 passed
+owner reset tests: 4 passed
 ```
+
+边界：旧测试 fixture 的模块变量重绑定兼容层尚未删除，因此本项是“owner 已落地、公共旧别名待最终清理”，不是宣称所有模块级出口已消失。

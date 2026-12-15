@@ -94,7 +94,7 @@ def playlists_action(req) -> dict:
         result = JOBS.wait_legacy("match", item["uid"])
         if not result["ok"] or result.get("pending"):
             return {**result, "lists": _lists(),
-                    "missing_count": len(LIB.LAST_MISSING)}
+                    "missing_count": len(LIB.missing_snapshot())}
     elif act == "versions":
         return {"ok": True, "versions": IMP.audio_versions(paths),
                 "lists": _lists()}
@@ -103,9 +103,9 @@ def playlists_action(req) -> dict:
     elif act == "library_rebuild":
         r = JOBS.wait_legacy("rebuild")
         return {**r, "lists": _lists(),
-                "missing_count": len(LIB.LAST_MISSING)}
+                "missing_count": len(LIB.missing_snapshot())}
     out = {"ok": True, "lists": _lists(),
-           "missing_count": len(LIB.LAST_MISSING),
+           "missing_count": len(LIB.missing_snapshot()),
            "auto_rebuild": LIB.should_auto_rebuild()}
     if act == "entries_move":
         out["moved"] = moved

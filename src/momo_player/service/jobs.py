@@ -45,7 +45,7 @@ def start(kind: str, uid=None, *, duration=None, source=None, candidate_id=None,
 
         def run_rebuild():
             JOBS.checkpoint(deadline)
-            if not LIB.LAST_MISSING:
+            if not LIB.missing_snapshot():
                 return {"library": len(LIB.snapshot()), "missing": 0, "recovered": 0}
             JOBS.set_stage("scanning")
             return LIB.rebuild_library(checkpoint=lambda: JOBS.checkpoint(deadline),
