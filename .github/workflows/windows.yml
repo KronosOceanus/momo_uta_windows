@@ -33,7 +33,7 @@ jobs:
       - name: Build native helpers for integration tests
         shell: pwsh
         run: |
-          cmake -S native/momo-audio-win -B build/momo-audio-win-ci -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          cmake -S native/momo-audio-win -B build/momo-audio-win-ci -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --build build/momo-audio-win-ci --config Release --parallel
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

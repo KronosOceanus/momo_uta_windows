@@ -11,7 +11,7 @@ class TestWindowsWorkflowModelSmoke(unittest.TestCase):
         build = source.index("Build native helpers for integration tests")
         tests = source.index("Run architecture, lint, and test gates")
         self.assertLess(build, tests)
-        self.assertIn("-DCMAKE_POLICY_VERSION_MINIMUM=3.5", source)
+        self.assertIn('"-DCMAKE_POLICY_VERSION_MINIMUM=3.5"', source)
         self.assertIn("cmake --build build/momo-audio-win-ci --config Release", source)
 
     def test_full_validation_prepares_cache_and_uses_current_cli(self):
