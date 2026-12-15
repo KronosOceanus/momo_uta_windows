@@ -1,7 +1,6 @@
-"""Real Windows ffmpeg waveform path and cache integration."""
+"""Real Windows momo-media waveform path and cache integration."""
 import math
 import os
-import shutil
 import struct
 import tempfile
 import threading
@@ -11,11 +10,11 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from momo_player.core import waveform
+from momo_player.core import media, waveform
 
 
-@unittest.skipUnless(os.name == "nt" and shutil.which("ffmpeg"),
-                     "requires Windows and ffmpeg")
+@unittest.skipUnless(os.name == "nt" and media.media_path(),
+                     "requires Windows and a built momo-media helper")
 class TestWindowsWaveform(unittest.TestCase):
     def test_decode_limit_failure_reaps_process_and_reader_thread(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -36,7 +35,7 @@ class TestWindowsWaveform(unittest.TestCase):
             self.assertFalse(any(thread.name == "waveform-stdout" and thread.is_alive()
                                  for thread in threading.enumerate()))
 
-    def test_long_audio_path_is_decoded_by_ffmpeg(self):
+    def test_long_audio_path_is_decoded_by_momo_media(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             deep = root
@@ -61,7 +60,7 @@ class TestWindowsWaveform(unittest.TestCase):
             self.assertEqual(result["duration"], 1.0)
             self.assertEqual(len(result["peaks"]), 10)
 
-    def test_ffmpeg_path_decode_publishes_and_reuses_cache(self):
+    def test_native_media_decode_publishes_and_reuses_cache(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             audio = root / "桃歌-waveform.wav"

@@ -1,11 +1,15 @@
 /* 人声任务状态 / 任务列表 / 取消 */
-export function createVocals({autoStart, waitTimeoutMs, viewedSong, librarySongTitle, viewMode, api, waitJob, loadWave, done}) {
+const MODEL_STATUS_MAX_FAILURES = 3;
+export function createVocals({autoStart, modelPrefetch, waitTimeoutMs, viewedSong, librarySongTitle, viewMode, api, waitJob, loadWave, done}) {
 const state = {
   status: null,
   uid: null,
   jobs: new Map(),
   pinned: false,
   closeTimer: null,
+  model: null,
+  modelTimer: null,
+  modelPollFailures: 0,
   signature: null,
 };
 let mounted = false;
@@ -121,7 +125,45 @@ function scheduleCloseVTasks(){
   state.closeTimer=setTimeout(()=>{ if(!state.pinned) closeVTasks(true); },180);
 }
 
-function paintVStatus(){
+function paintModelStatus(){
+  const el=document.getElementById('modelchip');
+  if(!el) return;
+  const st=state.model;
+  if(!st || !['checking','downloading','failed'].includes(st.state)){
+    el.hidden=true;
+    return;
+  }
+  el.hidden=false;
+  el.textContent=st.state==='failed' ? '人声模型准备失败' : '人声模型准备中…';
+  el.title=st.state==='failed'
+    ? (st.error || '模型下载失败，可重启应用后重试')
+    : '首次人声分离前会在后台准备模型';
+}
+function pollModelStatus(){
+  const chip=document.getElementById('modelchip');
+  if(!chip || !modelPrefetch) return;
+  clearTimeout(state.modelTimer);
+  state.modelTimer=null;
+  api('/api/vocals/model').then(st=>{
+    state.modelPollFailures=0;
+    state.model=st;
+    paintModelStatus();
+    if(st && (st.state==='checking' || st.state==='downloading')){
+      state.modelTimer=setTimeout(pollModelStatus, 1000);
+    }
+  }).catch(()=>{
+    state.modelPollFailures += 1;
+    state.model={state:'idle'};
+    paintModelStatus();
+    if(state.modelPollFailures < MODEL_STATUS_MAX_FAILURES){
+      state.modelTimer=setTimeout(pollModelStatus, 1500);
+    }else{
+      state.modelTimer=null;
+      chip.hidden=true;
+    }
+  });
+}
+
   const el=document.getElementById('vchip');
   if(el){
     if(!state.status || state.status.state==='none') el.hidden=true;
@@ -321,6 +363,7 @@ function mount(){
   if(all) all.onclick=cancelAllVocals;
   bindVList();
   refreshActiveVJobs();
+  if(document.getElementById('modelchip')) pollModelStatus();
   if(typeof setInterval==='function') refreshTimer=setInterval(refreshActiveVJobs, 2000);
 }
 

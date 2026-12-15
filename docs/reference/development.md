@@ -182,23 +182,42 @@ app 使用随机端口。
 demo 模式按需发布 window.__MOMO_DEMO_API__。
 ```
 
-## 8. 打包
+## 8. macOS 构建参考（非 Windows 指令）
 
-```bash
-./packaging/build.sh thin
-./packaging/build.sh full
-```
+以下为共享文档中的 macOS 专用样例；Windows 请使用下方 PowerShell/ZIP 指令，不要运行这些命令：
 
 ```text
-产物：dist/<arch>/<variant>/桃歌.app
-DMG / ZIP：dist/<arch>/
-包校验：make check-release
+macOS venv / Makefile、packaging/build.sh、.app/DMG/ZIP、~/Library/Application Support 均为平台专属。
 ```
 
+## Windows 当前环境
+
 ```text
-打包用户数据：~/Library/Application Support/momo uta/data
-开发数据：<repo>/data
+Python 3.12；venv：.venv\\Scripts\\python.exe
+桌面依赖：pywebview + pythonnet / WebView2
+测试：python -m pyflakes src scripts tests；python -m unittest discover -s tests
+前端测试：node --experimental-vm-modules --test tests/*.test.cjs
+构建：PowerShell ./packaging/build.ps1 -Variant thin|full
+包校验：$env:MOMO_VARIANT='thin|full'; .venv\\Scripts\\python.exe scripts\\check_release_windows.py
 ```
+
+当前 workflow 执行 architecture、JS、pyflakes、Python unittest 和 Node tests；opt-in Windows 实机媒体/音频/热缓存 Demucs tests 需单独按对应环境变量运行。
+
+```text
+Windows 状态路径（已实施）：
+
+```text
+开发 SOURCE_ROOT：<repo>；STATE_ROOT：%LOCALAPPDATA%\\momo uta dev
+打包 SOURCE_ROOT：PyInstaller _MEIPASS；STATE_ROOT：%LOCALAPPDATA%\\momo uta
+STATE_DATA = STATE_ROOT\\data
+覆盖优先级：MOMO_STATE_HOME → MOMO_HOME → NIHONCO_HOME
+ROOT / DATA 兼容别名指向可写状态根
+```
+
+开发启动会创建独立状态目录并补齐缺失的默认 curated 字典；不会迁移、读取或清理 checkout 中已有的用户运行数据。`config/defaults.json`、tables、corpus 和 eval 仍从资源根读取。测试涉及默认运行路径时必须设置临时 `MOMO_STATE_HOME` 或 patch 路径。
+```
+
+macOS-only 开发安装/构建命令和 Application Support 目录不能作为 Windows 操作指引；Windows 包产物为 ZIP，helper 为 `momo-audio.exe` 与 `momo-media.exe`。
 
 ## 9. 数据安全
 

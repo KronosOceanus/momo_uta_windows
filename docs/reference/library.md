@@ -180,8 +180,7 @@ data/curated/playlists.json
 ```
 
 ```text
-开发时 data = 项目/data；
-打包后 data = ~/Library/Application Support/momo uta/data。
+Windows 当前歌单路径：开发 `%LOCALAPPDATA%\\momo uta dev\\data\\curated\\playlists.json`；打包 `%LOCALAPPDATA%\\momo uta\\data\\curated\\playlists.json`。状态根覆盖优先级为 `MOMO_STATE_HOME` → `MOMO_HOME` → `NIHONCO_HOME`。旧 checkout 数据不迁移/回读，资源根覆盖不受用户状态路径影响。
 ```
 
 结构：

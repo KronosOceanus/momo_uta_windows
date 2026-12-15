@@ -89,8 +89,8 @@
 
 - 进入 LRC 编辑模式时按需启动
 - 人声任务串行执行，结果缓存
-- `full` 包内置 demucs + torch + ffmpeg
-- `thin` 包使用外部 demucs / ffmpeg
+- `full` 包内置 demucs + torch；macOS full 仍按当前平台 packaging 包含 ffmpeg
+- `thin` 包使用外部 demucs；Windows thin/full 均不随包 FFmpeg，媒体默认走 Media Foundation；需要 media facade 的 fallback/对照时可显式配置绝对路径 `MOMO_FFMPEG` 并设置 `MOMO_MEDIA_BACKEND=auto` 或 `ffmpeg`
 
 ## 安装包
 

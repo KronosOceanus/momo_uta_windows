@@ -1,24 +1,33 @@
-"""评测与工具用的公共设施（路径从 paths.py 来）。
+"""评测与工具用的公共设施（路径固定在仓库/资源根）。
 
-引擎不 import 这个文件；只有 tools/ 用得到。
+应用引擎不导入这个模块；工具路径不随用户状态根覆盖移动。
 """
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import unicodedata
 from pathlib import Path
 
-from .paths import CACHE, CORPUS, CURATED, ROOT, TABLES
+from .paths import SOURCE_ROOT, SOURCE_DATA, SOURCE_CURATED, TABLES
 
-# 评测
-EVAL = ROOT / "eval"
-GOLD = EVAL / "gold"            # 标准答案（资产）
-REPORTS = EVAL / "reports"      # 自动生成（可重建）
+# Tool/evaluation paths are pinned to the checkout/bundle, never to a user's
+# state override. The annotator subprocess can receive an explicit curated root.
+ROOT = SOURCE_ROOT
+DATA = SOURCE_DATA
+CACHE = SOURCE_DATA / "cache"
+CORPUS = SOURCE_DATA / "corpus"
+CURATED = SOURCE_CURATED
+SOURCES = SOURCE_DATA / "sources"
+TOOLS = SOURCE_ROOT / "tools"
+EVAL = SOURCE_ROOT / "eval"
+GOLD = EVAL / "gold"
+REPORTS = EVAL / "reports"
 
 __all__ = [
-    "CACHE", "CORPUS", "CURATED", "ROOT", "TABLES",
+    "CACHE", "CORPUS", "CURATED", "DATA", "ROOT", "SOURCES", "TABLES", "TOOLS",
     "EVAL", "GOLD", "REPORTS",
     "DEFAULT_CMD", "Annotator",
     "segments_of", "run_all", "load_gold", "normalize",
@@ -38,8 +47,11 @@ class Annotator:
         else:
             argv = cmd
         self.timeout = timeout
+        env = os.environ.copy()
+        env.setdefault("MOMO_CURATED_ROOT", str(CURATED))
         self.proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
+            env=env,
         )
 
     def annotate(self, text: str) -> dict:

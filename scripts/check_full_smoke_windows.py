@@ -30,16 +30,15 @@ def main() -> int:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--exe", type=Path, required=True)
-    parser.add_argument("--repo", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, required=True,
+                        help="pre-populated application model cache for hot-cache offline smoke")
     parser.add_argument("--audio", type=Path, default=None,
                         help="optional input WAV; a 1s tone is generated when omitted")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
-    checkpoint = args.repo / "955717e8-8726e21a.th"
-    for path in (args.exe, args.repo / "htdemucs.yaml", checkpoint):
-        if not path.is_file():
-            raise SystemExit(f"missing smoke-test input: {path}")
+    if not args.cache.is_dir():
+        raise SystemExit(f"missing hot-cache directory: {args.cache}")
     args.output.mkdir(parents=True, exist_ok=True)
     args.log.parent.mkdir(parents=True, exist_ok=True)
     if args.audio is None:
@@ -49,9 +48,12 @@ def main() -> int:
     elif not args.audio.is_file():
         raise SystemExit(f"missing smoke-test input: {args.audio}")
     command = [str(args.exe), "--momo-demucs", "--two-stems=vocals", "-n", "htdemucs",
-               "--repo", str(args.repo), "-o", str(args.output), str(args.audio)]
+               "-o", str(args.output), str(args.audio)]
     env = os.environ.copy()
     env.update({"HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
+                "TORCH_HOME": str(args.cache / "torch"),
+                "HF_HOME": str(args.cache / "huggingface"),
+                "HF_HUB_CACHE": str(args.cache / "huggingface" / "hub"),
                 "OMP_NUM_THREADS": "2", "MKL_NUM_THREADS": "2"})
     with args.log.open("w", encoding="utf-8") as stream:
         result = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,

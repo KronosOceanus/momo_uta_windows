@@ -1,0 +1,62 @@
+# Windows 待办（追平 macOS）
+
+> 更新：2026-12-14
+> 对照基线：macOS v1.6.21（2026-12-14）；Windows 项目版本标识 = **1.6.14**（本地工作树含未发布改动；W-03/W-05 的状态按当前快照记录，不表示已发布）
+> 证据限制：`D:\AI\momo_uta` 当前快照没有 `.git`，无法可靠列出其最近提交或逐提交 diff；本表按 macOS 当前源码、CHANGELOG 1.6.21、审计和实施文档对照，不把相邻 Windows 仓库历史冒充 macOS 历史。
+> 详细梳理与分阶段方案：[12：对照 macOS 1.6.21](implementation/windows/windows-12-macos-1.6.21-sync.md)
+> 对照材料：macOS `docs/reference/media.md`、`docs/reference/vocals-jobs.md`、`docs/implementation/原生媒体解码方案A/B`、`docs/implementation/异步任务刷新机制盘点与人声状态更新-2026-12-11.md`、library/typed-contracts 两份 2026-12-13 实施方案及 v1.6.19 发布审计。
+> 移植原则：借已落地的契约与有记录的行为，不搬 macOS 专属实现；macOS 未验收项（如冷缓存首次模型下载）在 Windows 上仍视为未验证。
+> 本文只记录 **Windows 独有** 或 **Windows 尚未跟上 macOS** 的事项。
+> 共有架构、nhlrc、HTTP API 等说明见 `docs/architecture.md`、`docs/reference/*`，不在此重复。
+> 已完成的 Windows 历史方案见 `docs/historical/`。
+
+## 0. 一句话
+
+macOS 1.6.21 在原生媒体/去随包 FFmpeg之后，又完成了：**full 启动后后台预取 Demucs 模型、启动预取与首次分离共享下载任务、资源根与状态根分离、LibraryState owner、JobSnapshot/ProbeResult 基础契约，以及 release workflow 测试门禁和 clean-dist 收口。**冷缓存首次联网下载仍需单独验收。
+Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gate；W-12 资源/状态双根已实现，开发默认状态已移出 checkout；W-04 已完成首个 no-weight vertical slice，但 cold-cache 网络下载/重试与 frozen package 尚未验收；W-06/W-09/W-10 仍未完成。
+## 1. 差距表（macOS 1.6.21 vs Windows 1.6.14）
+
+| 优先级 | 项 | macOS 1.6.21 | Windows 当前 | 方案 |
+|---|---|---|---|---|
+| **P0** | W-01 原生媒体 helper（pcm / wav / probe） | `momo-media`（AVFoundation） | Windows helper/bridge、waveform/vocals 已接入；本机 MP3/AAC/OGG/PCM 矩阵通过；FLAC decode_failed；真实 htdemucs warm-cache smoke 在无 FFmpeg PATH 下通过；真实用户样本/冷缓存/其他 Windows 版本未验收 | [01](implementation/windows/windows-01-native-media.md) |
+| **P0** | W-02 播放 helper 不再 spawn FFmpeg | AVAudioFile 原生解码 | `momo-audio-win` 已迁移到进程内 MF SourceReader；本机 x64 build、无 FFmpeg PATH 的格式协议 smoke 与真实设备播放/seek/loop 回归通过；Windows package builder 已去除 FFmpeg | [01](implementation/windows/windows-01-native-media.md) |
+| **P0** | W-03 thin / full 不随包 FFmpeg | `check_release` 拒绝 ffmpeg | builder/spec 已不复制；checker 递归拒绝 tree/ZIP 中 FFmpeg/常见 DLL；本机 thin/full clean 包 gate 通过，真实 full helper warm-cache no-FFmpeg smoke 通过；其他系统与正式发布验收待补 | [01](implementation/windows/windows-01-native-media.md) + [03](implementation/windows/windows-03-release-gates.md) |
+| **P0** | W-04 人声权重不随包 + 模型首次使用 UX | macOS full 不含 checkpoint；启动后台预取、首次分离共享下载、状态查询/有限 UI 轮询 | 已移除 build/spec 中的 checkpoint 复制；运行时固定 `TORCH_HOME` 与 `HF_HOME/HF_HUB_CACHE` 到状态 cache，启动后台预取、首次 vocals 共享等待、`/api/vocals/model` 状态端点和失败状态已实现；热缓存/冷缓存网络下载、失败重试及 frozen package 尚未验收 | [06](implementation/windows/windows-06-model-weights.md) + [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
+| **P1** | W-05 `MOMO_MEDIA_BACKEND` 三档语义 | native / auto / ffmpeg | native 默认；auto 仅在明确 `unsupported_format` 时走显式外部 `MOMO_FFMPEG`；ffmpeg 模式要求显式路径 | [01](implementation/windows/windows-01-native-media.md) |
+| **P1** | W-06 人声任务完成后的权威状态刷新 | macOS 1.6.19 done 后 `refreshSong(uid)` 重读 `/api/song/{uid}`；限定 UID，不重载音源，并按需刷新 LRC 波形 | Windows 1.6.14 已修复通用 60s 等待早于 vocals 任务预算结束；仍未做 done 后权威 payload 重读 | [02](implementation/windows/windows-02-vocals-refresh.md) |
+| **P1** | W-07 发布门禁：包内禁 FFmpeg /（W-04 后）禁权重、无 FFmpeg 分离 smoke | macOS release workflow 有测试、cache-hit Demucs smoke、包内容门禁 | Windows 已有 FFmpeg tree/ZIP denylist、thin/full 本机 gate 和 no-FFmpeg helper smoke；W-04 移出权重后再启用 `.th` 禁止规则；跨版本/冷缓存未验收 | [03](implementation/windows/windows-03-release-gates.md) |
+| **P1** | W-08 发布遗留清理（草稿 release / 旧 tag / 版本号） | 发布前实时核验远端状态、资产与 checksums | Windows 1.6.14 本地候选存在，远端状态不得从本地推断 | [03](implementation/windows/windows-03-release-gates.md) |
+| **P1** | W-12 资源根 / 用户状态根分离 | `SOURCE_ROOT` + `STATE_ROOT`；开发状态不写 checkout，显式 `MOMO_STATE_HOME` 优先 | 已实现双根、`ROOT/DATA` 兼容别名、开发/frozen 默认状态目录、状态覆盖优先级、资源路径固定和默认 curated seed；不迁移旧 repo 数据。隔离 path/bootstrap/config 测试、完整 Python suite（681 passed，26 skipped）和受影响模块 compileall 已通过；frozen package/真实应用启动仍待单独验收 | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
+| **P1** | W-13 统一 jobs runtime parity audit | rematch/pick/vocals/match/rebuild/waveform 统一 runtime，含共享复用、commit gate、pending | Windows 主要 runtime、HTTP tests 已存在；需逐项核对 macOS 当前 reference，不重做已有 runtime | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
+| **P2** | W-09 library 模块级状态 owner 化 | `LibraryState` + `reset_library_state()`，保留扫描 journal/锁边界 | Windows 仍是模块级全局 + 锁；待迁移实现与测试 fixture | [04](implementation/windows/windows-04-library-state-owner.md) |
+| **P2** | W-10 JobSnapshot / ProbeResult 静态契约 | `JobState Literal` + `JobSnapshot TypedDict` + `ProbeResult`；不引入 mypy/pyright | Windows 只有 `ProbeResult`；缺 `JobSnapshot` 和轻量契约测试 | [05](implementation/windows/windows-05-typed-contracts.md) |
+| **P2** | W-14 cache/reference 边界对齐 | 权威 / 普通 cache / 昂贵 vocals / tmp 分层，启动 TTL/版本清理，失败 cache miss | Windows cache cleanup/wave 原子缓存大体已有；本轮已在核心 architecture/cache/development/library/nhlrc/contract references 加 Windows 路径与 W-12 状态边界，macOS packaging reference 已标平台限制；仍需做整体 reference 审核和缓存失效/清理测试矩阵 | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
+| **P2** | W-15 Windows release tooling 收口 | macOS workflow 增加完整 test gate、`clean-dist` 和统一资产命名 | Windows workflow 已有等价 lint/unit/Node gate；缺安全 `clean-dist` 和旧 dist/资产策略收口 | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
+| **P2** | W-11 本机无 cmake / 编译链时的重打包路径 | macOS 本地输出与 CI 分工明确 | Windows `-SkipNative` 仍未恢复；应与 W-15 一起设计路径 containment 和 helper hash 校验 | [03](implementation/windows/windows-03-release-gates.md) |
+
+## 2. 建议顺序
+
+```text
+1. **W-04 模型移包与预取**：先做缓存路径和状态/下载方案，再移除 full checkpoint；单独验收 cold-cache 下载与失败/重试。
+2. **W-06 / W-09 / W-10**：补人声完成后定向权威刷新、LibraryState owner、JobSnapshot TypedDict。
+3. **W-13 / W-14**：审计已有统一 jobs runtime 和 cache/启动清理；按真实差异更新 reference，不重写已存在实现。
+4. **W-07 / W-08 / W-11 / W-15**：在模型许可和包内容确认后收口发布、旧资产、无 CMake 重打包与 clean-dist 工具。
+5. 持续执行 W-01 媒体格式/真实用户样本/目标 Windows 版本验收；FLAC 和其他未测 profile 不外推支持结论。W-12 仍需补完整依赖环境和 frozen 包验收。
+```
+
+## 3. 明确不做 / 不照搬
+
+```text
+· mac 打包细节：.app-only 本地输出、DMG、notarize、Rosetta —— Windows 继续用 zip
+· AVFoundation 实现 —— 只借 media 接口契约，不搬 Swift 代码
+· 官网 —— mac 的 momo_uta_official 已经覆盖（1.6.20 已把 Windows 链接指向 momo_uta_windows），Windows 不再另做
+```
+
+## 4. 相关历史与完成证据
+
+- 旧 Windows 开发方案：[docs/historical/windows-开发方案.md](historical/windows-开发方案.md)（记录到 1.6.13：UMX-HQ 尝试、自建 FFmpeg 尝试与回滚）
+- Windows 1.6.14 切回 Demucs 见 `CHANGELOG.md` 的 1.6.14 段
+- macOS 更新审计：macOS 仓库 `docs/audits/从1.6.12开始的更新审计-2026-12-11.md`
+- macOS 媒体契约：macOS 仓库 `docs/reference/media.md`（Windows 方案 01 对齐其接口/回退语义）
+- 发布远端 main、tag、草稿 Release、版本与资产均是时变信息；方案 03 明确要求发布前实时核验，不以本地提交/tag 推断远端状态。
+- 每项完成需记录：实现 commit、测试命令与结果、目标 Windows 版本/build、架构、构建/包 SHA-256；候选验证与公开发布是不同阶段。未测格式/系统/冷缓存下载明确标为未验证，不外推支持结论。

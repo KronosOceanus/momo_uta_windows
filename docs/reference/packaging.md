@@ -1,5 +1,7 @@
 # 打包
 
+> **平台边界**：本文后续大部分内容是 macOS `.app` / DMG 历史参考，不是 Windows 当前打包说明。Windows 当前使用 PowerShell `packaging/build.ps1 -Variant thin|full` 生成 ZIP；full 保留 CPU Torch/Demucs 代码但不随包包含 HTDemucs checkpoint，运行时模型缓存和验收边界见 [W-04 模型方案](../implementation/windows/windows-06-model-weights.md)。CI 与验收证据见 [Windows 打包 workflow](../../.github/workflows/windows.yml) 和 [W-03 发布门禁](../implementation/windows/windows-03-release-gates.md)。不要将本文中的 macOS 路径、产物或签名步骤当作 Windows 行为。
+
 > 已配置 PyInstaller onedir，构建 arm64 / x86_64 的 thin / full `.app`。
 
 > Intel / x86_64 适配方案见 [Intel Mac x86_64 适配方案](<../implementation/Intel Mac x86_64适配方案-2026-12-02.md>)。
@@ -329,29 +331,36 @@ PyInstaller onedir
   资源路径更容易出错
 ```
 
-## 7. 路径问题
+## 7. 路径问题（Windows）
 
 ```text
-paths.BUNDLE
-  = .app 内只读资源，来自 PyInstaller _MEIPASS
+paths.SOURCE_ROOT / paths.BUNDLE
+  = 开发 checkout；frozen 时为 PyInstaller _MEIPASS，只读资源
 
-paths.ROOT
-  = 可写用户目录
-    ~/Library/Application Support/momo uta
-    可用 MOMO_HOME 覆盖
+paths.STATE_ROOT
+  = 开发 %LOCALAPPDATA%\\momo uta dev
+  = frozen %LOCALAPPDATA%\\momo uta
+  = 覆盖优先级 MOMO_STATE_HOME → MOMO_HOME → NIHONCO_HOME
 
-开发时：
-  BUNDLE = ROOT = 项目根
+paths.ROOT / paths.DATA
+  = STATE_ROOT / STATE_DATA 兼容别名
 ```
 
-只读资源：
+开发时资源根与状态根始终分离；导入模块不会创建开发状态目录，应用入口显式 bootstrap 后才创建。旧 checkout runtime 不迁移、不回读、不清理。资源 `config/defaults.json`、`data/tables`、`data/corpus`、`eval` 固定从 SOURCE_ROOT 读取。
+
+只读资源（SOURCE_ROOT）：
 
 ```text
 config/defaults.json
 data/tables
+data/corpus
 data/curated/glossary_lyrics.json
 data/curated/counters.json
 data/curated/lyrics_exclude.json
+eval/gold
+```
+
+应用运行时使用 STATE_DATA 下的 curated 副本；缺失副本由 bootstrap 从以上资源补齐，绝不写回 SOURCE_ROOT。
 data/curated/qq_lyrics_aliases.json
 static
 ```

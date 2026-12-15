@@ -13,12 +13,24 @@ from unittest.mock import patch
 
 from momo_player.service import native_audio as audio
 
-_ENABLED = (sys.platform == "win32" and bool(audio._helper_path())
+_HELPER_OVERRIDE = os.environ.get("MOMO_AUDIO_HELPER")
+_ENABLED = (sys.platform == "win32" and
+            (bool(audio._helper_path()) or bool(_HELPER_OVERRIDE and os.path.isfile(_HELPER_OVERRIDE)))
             and os.environ.get("MOMO_RUN_AUDIO_INTEGRATION") == "1")
 
 
 @unittest.skipUnless(_ENABLED, "requires an audio device and MOMO_RUN_AUDIO_INTEGRATION=1")
 class TestWindowsAudioPlayback(unittest.TestCase):
+    def setUp(self):
+        self._helper_patch = None
+        if _HELPER_OVERRIDE:
+            self._helper_patch = patch.object(audio, "_helper_path", return_value=_HELPER_OVERRIDE)
+            self._helper_patch.start()
+
+    def tearDown(self):
+        if self._helper_patch:
+            self._helper_patch.stop()
+
     def test_wav_play_pause_seek_and_long_unicode_path(self):
         with tempfile.TemporaryDirectory(prefix="桃歌音频-") as directory:
             folder = os.path.join(directory, *[str(index) * 72 for index in range(4)])
@@ -113,7 +125,7 @@ class TestWindowsAudioPlayback(unittest.TestCase):
             finally:
                 audio._stop()
 
-    def test_ffmpeg_fallback_loads_m4a_aac_and_ogg(self):
+    def test_native_mf_loads_m4a_aac_and_ogg(self):
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             self.skipTest("requires ffmpeg on PATH")

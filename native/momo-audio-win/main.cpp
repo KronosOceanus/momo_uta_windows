@@ -5,6 +5,12 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <mfapi.h>
+#include <mferror.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <propvarutil.h>
+#include <wrl/client.h>
 #include <fcntl.h>
 #include <io.h>
 
@@ -22,6 +28,7 @@
 #include <future>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -37,8 +44,13 @@ constexpr ma_uint32 kChannels = 2;
 constexpr std::size_t kChunkFrames = 2048;
 constexpr std::size_t kRingFrames = kSampleRate * 4;
 constexpr std::size_t kMaxLineBytes = 64 * 1024;
+constexpr DWORD kFirstAudioStream = static_cast<DWORD>(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
+constexpr DWORD kAllStreams = static_cast<DWORD>(MF_SOURCE_READER_ALL_STREAMS);
+constexpr DWORD kMediaSource = static_cast<DWORD>(MF_SOURCE_READER_MEDIASOURCE);
+constexpr LONGLONG kMfTicksPerSecond = 10'000'000;
+using Microsoft::WRL::ComPtr;
 
-std::wstring quoteWindowsArgument(const std::wstring& argument) {
+[[maybe_unused]] std::wstring quoteWindowsArgument(const std::wstring& argument) {
     std::wstring quoted = L"\"";
     std::size_t slashes = 0;
     for (wchar_t ch : argument) {
@@ -58,157 +70,137 @@ std::wstring quoteWindowsArgument(const std::wstring& argument) {
     return quoted;
 }
 
-std::wstring findFfmpegPath() {
-    std::array<wchar_t, 32768> module{};
-    const auto length = GetModuleFileNameW(nullptr, module.data(), static_cast<DWORD>(module.size()));
-    std::filesystem::path executableDir;
-    if (length > 0 && length < module.size()) {
-        executableDir = std::filesystem::path(std::wstring(module.data(), length)).parent_path();
-        const auto bundled = executableDir.parent_path() / L"bin" / L"ffmpeg.exe";
-        if (GetFileAttributesW(bundled.c_str()) != INVALID_FILE_ATTRIBUTES) return bundled.wstring();
-    }
-    std::array<wchar_t, 32768> located{};
-    const auto found = SearchPathW(nullptr, L"ffmpeg.exe", nullptr,
-                                   static_cast<DWORD>(located.size()), located.data(), nullptr);
-    return found > 0 && found < located.size() ? std::wstring(located.data(), found) : std::wstring{};
-}
-
-bool runCaptured(const std::wstring& executable, std::wstring command, std::string& output,
-                 DWORD timeoutMs = 1200) {
-    SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
-    HANDLE readPipe = nullptr, writePipe = nullptr;
-    if (!CreatePipe(&readPipe, &writePipe, &security, 0)) return false;
-    SetHandleInformation(readPipe, HANDLE_FLAG_INHERIT, 0);
-    STARTUPINFOW startup{};
-    startup.cb = sizeof(startup);
-    startup.dwFlags = STARTF_USESTDHANDLES;
-    startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    startup.hStdError = writePipe;
-    PROCESS_INFORMATION process{};
-    std::vector<wchar_t> mutableCommand(command.begin(), command.end());
-    mutableCommand.push_back(L'\0');
-    const BOOL created = CreateProcessW(executable.c_str(), mutableCommand.data(), nullptr, nullptr, TRUE,
-        CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr, &startup, &process);
-    CloseHandle(writePipe);
-    if (!created) { CloseHandle(readPipe); return false; }
-    CloseHandle(process.hThread);
-    const DWORD wait = WaitForSingleObject(process.hProcess, timeoutMs);
-    if (wait != WAIT_OBJECT_0) {
-        TerminateProcess(process.hProcess, 1);
-        WaitForSingleObject(process.hProcess, 200);
-        CloseHandle(process.hProcess);
-        CloseHandle(readPipe);
-        return false;
-    }
-    DWORD exitCode = 1;
-    GetExitCodeProcess(process.hProcess, &exitCode);
-    CloseHandle(process.hProcess);
-    if (exitCode == 0) {
-        std::array<char, 4096> buffer{};
-        DWORD count = 0;
-        while (ReadFile(readPipe, buffer.data(), static_cast<DWORD>(buffer.size()), &count, nullptr) && count) {
-            output.append(buffer.data(), count);
-            if (output.size() > 16384) { CloseHandle(readPipe); return false; }
-        }
-    }
-    CloseHandle(readPipe);
-    return exitCode == 0;
-}
-
-bool probeDuration(const std::wstring& ffmpeg, const std::wstring& source, ma_uint64& frames) {
-    const auto command = quoteWindowsArgument(ffmpeg) +
-        L" -nostdin -hide_banner -i " + quoteWindowsArgument(source) +
-        L" -map 0:a:0 -frames:a 1 -f null NUL";
-    std::string text;
-    if (!runCaptured(ffmpeg, command, text)) return false;
-    const auto marker = text.find("Duration: ");
-    if (marker == std::string::npos) return false;
-    int hours = 0, minutes = 0;
-    double seconds = 0.0;
-    if (sscanf_s(text.c_str() + marker + 10, "%d:%d:%lf", &hours, &minutes, &seconds) != 3)
-        return false;
-    const double duration = hours * 3600.0 + minutes * 60.0 + seconds;
-    if (!std::isfinite(duration) || duration <= 0.0 || duration > 24.0 * 60.0 * 60.0) return false;
-    frames = static_cast<ma_uint64>(duration * kSampleRate);
-    return frames > 0;
-}
-
-class FfmpegPcmStream final {
+class MfPcmStream final {
 public:
-    ~FfmpegPcmStream() { stop(); }
-    bool start(const std::wstring& ffmpeg, const std::wstring& source, ma_uint64 frame) {
+    ~MfPcmStream() { stop(); }
+
+    bool start(const std::wstring& source, ma_uint64 targetFrame, ma_uint64& totalFrames) {
         stop();
-        carryBytes_ = 0;
-        SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
-        HANDLE childRead = nullptr;
-        if (!CreatePipe(&childRead, &readPipe_, &security, 1024 * 1024)) return false;
-        SetHandleInformation(childRead, HANDLE_FLAG_INHERIT, 0);
-        const double seconds = static_cast<double>(frame) / kSampleRate;
-        std::wstring command = quoteWindowsArgument(ffmpeg) + L" -nostdin -hide_banner -loglevel error -ss " +
-            std::to_wstring(seconds) + L" -i " + quoteWindowsArgument(source) +
-            L" -map 0:a:0 -vn -ac 2 -ar 48000 -c:a pcm_f32le -f f32le pipe:1";
-        std::vector<wchar_t> mutableCommand(command.begin(), command.end());
-        mutableCommand.push_back(L'\0');
-        STARTUPINFOW startup{};
-        startup.cb = sizeof(startup);
-        startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-        startup.hStdOutput = readPipe_;
-        startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-        PROCESS_INFORMATION process{};
-        const BOOL created = CreateProcessW(ffmpeg.c_str(), mutableCommand.data(), nullptr, nullptr, TRUE,
-            CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, nullptr, nullptr, &startup, &process);
-        CloseHandle(readPipe_);
-        readPipe_ = childRead;
-        if (!created) { CloseHandle(readPipe_); readPipe_ = nullptr; return false; }
-        process_ = process.hProcess;
-        CloseHandle(process.hThread);
+        const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        if (FAILED(co) && co != RPC_E_CHANGED_MODE) return false;
+        uninitializeCom_ = SUCCEEDED(co);
+        HRESULT hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
+        if (FAILED(hr)) { stop(); return false; }
+        mfStarted_ = true;
+        ComPtr<IMFAttributes> attributes;
+        if (FAILED(MFCreateAttributes(&attributes, 2)) ||
+            FAILED(attributes->SetUINT32(MF_READWRITE_DISABLE_CONVERTERS, FALSE)) ||
+            FAILED(MFCreateSourceReaderFromURL(source.c_str(), attributes.Get(), &reader_))) {
+            stop(); return false;
+        }
+        if (FAILED(reader_->SetStreamSelection(kAllStreams, FALSE))) { stop(); return false; }
+        ComPtr<IMFMediaType> nativeType;
+        if (FAILED(reader_->GetNativeMediaType(kFirstAudioStream, 0, &nativeType)) ||
+            FAILED(reader_->SetStreamSelection(kFirstAudioStream, TRUE))) {
+            stop(); return false;
+        }
+
+        PROPVARIANT duration;
+        PropVariantInit(&duration);
+        hr = reader_->GetPresentationAttribute(kMediaSource, MF_PD_DURATION, &duration);
+        if (FAILED(hr) || (duration.vt != VT_UI8 && duration.vt != VT_I8)) {
+            PropVariantClear(&duration); stop(); return false;
+        }
+        const auto ticks = duration.vt == VT_UI8 ? duration.uhVal.QuadPart
+                                                 : static_cast<ULONGLONG>(duration.hVal.QuadPart);
+        PropVariantClear(&duration);
+        if (ticks == 0) { stop(); return false; }
+        const long double exactFrames = static_cast<long double>(ticks) * kSampleRate /
+                                        static_cast<long double>(kMfTicksPerSecond);
+        if (exactFrames <= 0 || exactFrames > static_cast<long double>(
+                std::numeric_limits<ma_uint64>::max())) { stop(); return false; }
+        lengthFrames_ = static_cast<ma_uint64>(std::llround(exactFrames));
+        totalFrames = lengthFrames_;
+
+        ComPtr<IMFMediaType> output;
+        if (FAILED(MFCreateMediaType(&output)) ||
+            FAILED(output->SetGUID(MF_MT_MAJOR_TYPE, MFMediaType_Audio)) ||
+            FAILED(output->SetGUID(MF_MT_SUBTYPE, MFAudioFormat_Float)) ||
+            FAILED(output->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 32)) ||
+            FAILED(output->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, kSampleRate)) ||
+            FAILED(output->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, kChannels)) ||
+            FAILED(output->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, kChannels * sizeof(float))) ||
+            FAILED(output->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
+                                     kSampleRate * kChannels * sizeof(float))) ||
+            FAILED(output->SetUINT32(MF_MT_AUDIO_CHANNEL_MASK,
+                                     SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT)) ||
+            FAILED(output->SetUINT32(MF_MT_ALL_SAMPLES_INDEPENDENT, TRUE)) ||
+            FAILED(reader_->SetCurrentMediaType(kFirstAudioStream, nullptr, output.Get()))) {
+            stop(); return false;
+        }
+        targetFrame_ = std::min(targetFrame, lengthFrames_);
+        if (targetFrame_) {
+            PROPVARIANT position;
+            PropVariantInit(&position);
+            position.vt = VT_I8;
+            position.hVal.QuadPart = static_cast<LONGLONG>(
+                static_cast<long double>(targetFrame_) * kMfTicksPerSecond / kSampleRate);
+            hr = reader_->SetCurrentPosition(GUID_NULL, position);
+            PropVariantClear(&position);
+            if (FAILED(hr)) { stop(); return false; }
+        }
+        ended_ = targetFrame_ >= lengthFrames_;
         return true;
     }
-    bool read(float* destination, ma_uint32 frames, ma_uint32& readFrames,
+
+    bool read(float* destination, ma_uint32 requestedFrames, ma_uint32& readFrames,
               const std::atomic<bool>& stopping) {
         readFrames = 0;
-        const DWORD bytesWanted = frames * kChannels * sizeof(float);
-        auto* bytes = reinterpret_cast<unsigned char*>(destination);
-        DWORD total = carryBytes_;
-        if (carryBytes_) std::memcpy(bytes, carry_.data(), carryBytes_);
-        carryBytes_ = 0;
-        while (total < bytesWanted) {
-            if (stopping.load(std::memory_order_acquire)) break;
-            DWORD available = 0;
-            if (!PeekNamedPipe(readPipe_, nullptr, 0, nullptr, &available, nullptr)) break;
-            const DWORD wanted = bytesWanted - total;
-            if (available < wanted && (!process_ || WaitForSingleObject(process_, 0) != WAIT_OBJECT_0)) {
-                Sleep(1);
+        while (readFrames < requestedFrames && !stopping.load(std::memory_order_acquire)) {
+            if (pendingOffset_ < pendingFrames_) {
+                const auto count = std::min<ma_uint32>(requestedFrames - readFrames,
+                                                        pendingFrames_ - pendingOffset_);
+                std::memcpy(destination + static_cast<std::size_t>(readFrames) * kChannels,
+                    pending_.data() + static_cast<std::size_t>(pendingOffset_) * kChannels,
+                    static_cast<std::size_t>(count) * kChannels * sizeof(float));
+                pendingOffset_ += count;
+                readFrames += count;
                 continue;
             }
-            const DWORD toRead = std::min<DWORD>(wanted, available);
-            DWORD got = 0;
-            if (!ReadFile(readPipe_, bytes + total, toRead, &got, nullptr) || got == 0) break;
-            total += got;
-        }
-        const DWORD aligned = total - (total % (kChannels * sizeof(float)));
-        carryBytes_ = total - aligned;
-        if (carryBytes_) std::memcpy(carry_.data(), bytes + aligned, carryBytes_);
-        readFrames = aligned / (kChannels * sizeof(float));
-        return total == bytesWanted || readFrames > 0;
-    }
-    void stop() {
-        if (process_) {
-            if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) {
-                TerminateProcess(process_, 0);
-                WaitForSingleObject(process_, 1000);
+            pending_.clear(); pendingFrames_ = pendingOffset_ = 0;
+            if (ended_) break;
+            DWORD actualStream = 0, flags = 0;
+            LONGLONG timestamp = 0;
+            ComPtr<IMFSample> sample;
+            const HRESULT hr = reader_->ReadSample(kFirstAudioStream, 0, &actualStream,
+                                                    &flags, &timestamp, &sample);
+            if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) return readFrames > 0;
+            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { ended_ = true; break; }
+            if (!sample) continue;
+            ComPtr<IMFMediaBuffer> buffer;
+            if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) return readFrames > 0;
+            BYTE* bytes = nullptr; DWORD maxLength = 0, currentLength = 0;
+            if (FAILED(buffer->Lock(&bytes, &maxLength, &currentLength))) return readFrames > 0;
+            constexpr DWORD frameBytes = kChannels * sizeof(float);
+            if (currentLength == 0 || currentLength % frameBytes != 0) {
+                buffer->Unlock(); return readFrames > 0;
             }
-            CloseHandle(process_); process_ = nullptr;
+            pendingFrames_ = currentLength / frameBytes;
+            pending_.resize(static_cast<std::size_t>(pendingFrames_) * kChannels);
+            std::memcpy(pending_.data(), bytes, currentLength);
+            buffer->Unlock();
+            const auto sampleFrame = timestamp <= 0 ? ma_uint64{0} : static_cast<ma_uint64>(
+                static_cast<long double>(timestamp) * kSampleRate / kMfTicksPerSecond);
+            if (sampleFrame < targetFrame_)
+                pendingOffset_ = static_cast<ma_uint32>(std::min<ma_uint64>(
+                    targetFrame_ - sampleFrame, pendingFrames_));
         }
-        if (readPipe_) { CloseHandle(readPipe_); readPipe_ = nullptr; }
+        return readFrames > 0;
     }
+
+    void stop() {
+        reader_.Reset(); pending_.clear(); pendingFrames_ = pendingOffset_ = 0;
+        lengthFrames_ = targetFrame_ = 0; ended_ = true;
+        if (mfStarted_) { MFShutdown(); mfStarted_ = false; }
+        if (uninitializeCom_) { CoUninitialize(); uninitializeCom_ = false; }
+    }
+
 private:
-    HANDLE process_ = nullptr;
-    HANDLE readPipe_ = nullptr;
-    std::array<unsigned char, kChannels * sizeof(float)> carry_{};
-    DWORD carryBytes_ = 0;
+    ComPtr<IMFSourceReader> reader_;
+    std::vector<float> pending_;
+    ma_uint64 lengthFrames_ = 0, targetFrame_ = 0;
+    ma_uint32 pendingFrames_ = 0, pendingOffset_ = 0;
+    bool ended_ = true, mfStarted_ = false, uninitializeCom_ = false;
 };
 
 std::wstring utf8ToWide(const std::string& text) {
@@ -425,10 +417,8 @@ private:
     }
 
     void decoderLoop() {
-        ma_decoder decoder{};
-        FfmpegPcmStream ffmpegStream;
-        std::wstring sourcePath, ffmpegPath;
-        bool usingFfmpeg = false;
+        MfPcmStream mediaStream;
+        std::wstring sourcePath;
         bool initialized = false;
         ma_uint64 lengthFrames = 0;
         std::array<float, kChunkFrames * kChannels> scratch{};
@@ -480,26 +470,14 @@ private:
             if (task) {
                 DecodeResult result;
                 if (task->kind == DecoderTask::Kind::Shutdown) {
-                    if (initialized && !usingFfmpeg) {
-                        ma_decoder_uninit(&decoder);
-                        initialized = false;
-                    }
-                    ffmpegStream.stop();
-                    usingFfmpeg = false;
+                    mediaStream.stop();
                     sourcePath.clear();
-                    ffmpegPath.clear();
                     if (task->completion) task->completion->set_value(result);
                     break;
                 }
                 if (task->kind == DecoderTask::Kind::Close) {
-                    if (initialized && !usingFfmpeg) {
-                        ma_decoder_uninit(&decoder);
-                        initialized = false;
-                    }
-                    ffmpegStream.stop();
-                    usingFfmpeg = false;
+                    mediaStream.stop();
                     sourcePath.clear();
-                    ffmpegPath.clear();
                     initialized = false;
                     lengthFrames = 0;
                     clearLoopSource();
@@ -507,14 +485,8 @@ private:
                     decoderEof_.store(false, std::memory_order_release);
                     result.ok = true;
                 } else if (task->kind == DecoderTask::Kind::Load) {
-                    if (initialized && !usingFfmpeg) {
-                        ma_decoder_uninit(&decoder);
-                        initialized = false;
-                    }
-                    ffmpegStream.stop();
-                    usingFfmpeg = false;
+                    mediaStream.stop();
                     sourcePath.clear();
-                    ffmpegPath.clear();
                     initialized = false;
                     lengthFrames = 0;
                     clearLoopSource();
@@ -522,40 +494,17 @@ private:
                     decoderEof_.store(false, std::memory_order_release);
                     try {
                         const auto path = utf8ToWide(task->path);
-                        auto extension = std::filesystem::path(path).extension().wstring();
-                        std::transform(extension.begin(), extension.end(), extension.begin(),
-                            [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
                         sourcePath = path;
-                        usingFfmpeg = extension == L".m4a" || extension == L".aac" || extension == L".ogg";
                         ma_uint64 total = 0;
-                        if (usingFfmpeg) {
-                            ffmpegPath = findFfmpegPath();
-                            if (ffmpegPath.empty() || !probeDuration(ffmpegPath, path, total) ||
-                                !ffmpegStream.start(ffmpegPath, path, 0)) {
-                                result.error = "load failed";
-                            } else {
-                                lengthFrames = total;
-                                sourceFrame = 0;
-                                configureStretcher(1.0, 0.0);
-                                initialized = true;
-                                result.ok = true;
-                                result.lengthFrames = total;
-                            }
+                        if (mediaStream.start(path, 0, total) && total > 0) {
+                            lengthFrames = total;
+                            sourceFrame = 0;
+                            configureStretcher(1.0, 0.0);
+                            initialized = true;
+                            result.ok = true;
+                            result.lengthFrames = total;
                         } else {
-                            const auto config = ma_decoder_config_init(ma_format_f32, kChannels, kSampleRate);
-                            const auto openResult = ma_decoder_init_file_w(path.c_str(), &config, &decoder);
-                            if (openResult == MA_SUCCESS &&
-                                ma_decoder_get_length_in_pcm_frames(&decoder, &total) == MA_SUCCESS && total > 0) {
-                                lengthFrames = total;
-                                sourceFrame = 0;
-                                configureStretcher(1.0, 0.0);
-                                initialized = true;
-                                result.ok = true;
-                                result.lengthFrames = total;
-                            } else {
-                                if (openResult == MA_SUCCESS) ma_decoder_uninit(&decoder);
-                                result.error = "load failed";
-                            }
+                            result.error = "load failed";
                         }
                     } catch (const std::exception&) {
                         result.error = "load failed";
@@ -566,10 +515,11 @@ private:
                         result.error = "not loaded";
                     } else {
                         const ma_uint64 target = std::min(task->frame, lengthFrames);
-                        const auto seekResult = usingFfmpeg
-                            ? (ffmpegStream.start(ffmpegPath, sourcePath, target) ? MA_SUCCESS : MA_ERROR)
-                            : ma_decoder_seek_to_pcm_frame(&decoder, target);
-                        if (seekResult == MA_SUCCESS) {
+                        ma_uint64 seekLength = 0;
+                        const bool seekSucceeded = mediaStream.start(sourcePath, target, seekLength) && seekLength > 0;
+                        if (seekSucceeded) {
+                            lengthFrames = seekLength;
+
                             ring_.reset();
                             clearLoopSource();
                             sourceFrame = target;
@@ -588,31 +538,28 @@ private:
                     } else {
                         const auto count = task->loopEndFrame - task->loopStartFrame;
                         std::vector<float> pcm(static_cast<std::size_t>(count) * kChannels);
-                        const auto seekStart = usingFfmpeg
-                            ? (ffmpegStream.start(ffmpegPath, sourcePath, task->loopStartFrame) ? MA_SUCCESS : MA_ERROR)
-                            : ma_decoder_seek_to_pcm_frame(&decoder, task->loopStartFrame);
+                        ma_uint64 loopLength = 0;
+                        const bool seekStart = mediaStream.start(sourcePath, task->loopStartFrame, loopLength) &&
+                                               loopLength == lengthFrames;
                         ma_uint64 decoded = 0;
-                        while (seekStart == MA_SUCCESS && decoded < count) {
+                        while (seekStart && decoded < count) {
                             ma_uint64 got = 0;
                             const auto want = static_cast<ma_uint32>(std::min<ma_uint64>(kChunkFrames, count - decoded));
                             ma_result readResult = MA_SUCCESS;
-                            if (usingFfmpeg) {
-                                ma_uint32 got32 = 0;
-                                if (!ffmpegStream.read(pcm.data() + static_cast<std::size_t>(decoded) * kChannels,
-                                                       want, got32, decoderStopping_)) readResult = MA_ERROR;
-                                else got = got32;
-                            } else {
-                                readResult = ma_decoder_read_pcm_frames(&decoder,
-                                    pcm.data() + static_cast<std::size_t>(decoded) * kChannels, want, &got);
-                            }
+                            ma_uint32 got32 = 0;
+                            const bool readOk = mediaStream.read(
+                                pcm.data() + static_cast<std::size_t>(decoded) * kChannels,
+                                want, got32, decoderStopping_);
+                            if (!readOk) readResult = MA_ERROR;
+                            got = got32;
                             decoded += got;
                             if (readResult != MA_SUCCESS || got == 0) break;
                         }
                         const auto from = std::clamp(task->frame, task->loopStartFrame, task->loopEndFrame - 1);
-                        const auto restore = usingFfmpeg
-                            ? (ffmpegStream.start(ffmpegPath, sourcePath, from) ? MA_SUCCESS : MA_ERROR)
-                            : ma_decoder_seek_to_pcm_frame(&decoder, from);
-                        if (seekStart == MA_SUCCESS && decoded == count && restore == MA_SUCCESS) {
+                        ma_uint64 restoredLength = 0;
+                        const bool restore = mediaStream.start(sourcePath, from, restoredLength) &&
+                                             restoredLength == lengthFrames;
+                        if (seekStart && decoded == count && restore) {
                             ring_.reset();
                             clearLoopSource();
                             loopPcm = std::move(pcm);
@@ -647,24 +594,16 @@ private:
                         sourceFrame += written;
                     } else {
                         ma_uint64 framesRead = 0;
-                        ma_result readResult = MA_SUCCESS;
-                        if (usingFfmpeg) {
-                            ma_uint32 read32 = 0;
-                            if (!ffmpegStream.read(scratch.data(), static_cast<ma_uint32>(kChunkFrames),
-                                                   read32, decoderStopping_)) readResult = MA_ERROR;
-                            framesRead = read32;
-                        } else {
-                            readResult = ma_decoder_read_pcm_frames(
-                                &decoder, scratch.data(), static_cast<ma_uint64>(kChunkFrames), &framesRead);
-                        }
+                        ma_uint32 read32 = 0;
+                        const bool readOk = mediaStream.read(scratch.data(),
+                            static_cast<ma_uint32>(kChunkFrames), read32, decoderStopping_);
+                        framesRead = read32;
                         if (framesRead > 0) {
                             const auto written = ring_.write(scratch.data(), static_cast<std::size_t>(framesRead));
                             sourceFrame += written;
                         }
-                        if (readResult != MA_SUCCESS || framesRead == 0) {
+                        if (!readOk || framesRead == 0)
                             decoderEof_.store(true, std::memory_order_release);
-                            if (readResult != MA_SUCCESS) std::fputs("native audio decoder read failed\n", stderr);
-                        }
                     }
                 } else {
                     const auto writable = ring_.writableFrames();
@@ -687,21 +626,13 @@ private:
                                                  static_cast<ma_uint32>(count));
                             sourceFrame += count;
                         } else {
-                            ma_uint64 framesRead = 0;
-                            ma_result readResult = MA_SUCCESS;
-                            if (usingFfmpeg) {
-                                ma_uint32 read32 = 0;
-                                if (!ffmpegStream.read(scratch.data(), static_cast<ma_uint32>(kChunkFrames),
-                                                       read32, decoderStopping_)) readResult = MA_ERROR;
-                                framesRead = read32;
-                            } else {
-                                readResult = ma_decoder_read_pcm_frames(
-                                    &decoder, scratch.data(), static_cast<ma_uint64>(kChunkFrames), &framesRead);
-                            }
-                            if (readResult != MA_SUCCESS || framesRead == 0) {
+                            ma_uint32 read32 = 0;
+                            const bool readOk = mediaStream.read(scratch.data(),
+                                static_cast<ma_uint32>(kChunkFrames), read32, decoderStopping_);
+                            const ma_uint64 framesRead = read32;
+                            if (!readOk || framesRead == 0) {
                                 stretcher.flush();
                                 flushed = true;
-                                if (readResult != MA_SUCCESS) std::fputs("native audio decoder read failed\n", stderr);
                             } else {
                                 sourceFrame += framesRead;
                                 stretcher.putSamples(scratch.data(), static_cast<ma_uint32>(framesRead));
@@ -713,8 +644,7 @@ private:
                 }
             }
         }
-        if (initialized && !usingFfmpeg) ma_decoder_uninit(&decoder);
-        ffmpegStream.stop();
+        mediaStream.stop();
     }
 
     DecodeResult submitDecoderTask(DecoderTask::Kind kind, std::string path = {}, ma_uint64 frame = 0,

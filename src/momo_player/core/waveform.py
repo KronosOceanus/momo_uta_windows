@@ -24,8 +24,7 @@ from momo_yomi.config import WV
 from momo_yomi.paths import CACHE
 
 from . import fsio as FS
-from . import tools as TOOLS
-from .platform_win import console as WIN_CONSOLE
+from . import media as MEDIA
 
 WAVE_DIR = CACHE / "wave"
 STEP = WV["step"]    # 峰值步长（秒）
@@ -148,7 +147,7 @@ def _valid_payload(out, request: WaveformRequest) -> bool:
 
 
 def cached(request: WaveformRequest) -> dict | None:
-    """只读已完成的快照，不等待同键锁、解码名额或 ffmpeg。"""
+    """只读已完成的快照，不等待同键锁、解码名额或媒体 helper。"""
     try:
         _require_current(request)
         with open(request._cache_path, "rb",
@@ -332,28 +331,30 @@ def _open_audio(request: WaveformRequest):
 
 
 def _decode(request: WaveformRequest, remaining: Callable[[], float]) -> dict:
-    ffmpeg = TOOLS.find_tool("ffmpeg", "MOMO_FFMPEG")
-    if not ffmpeg:
-        raise WaveformError("ffmpeg_missing", "没有 ffmpeg")
-    with _open_audio(request) as fd:
+    with _open_audio(request):
         remaining()
+        def preflight_canceled() -> bool:
+            try:
+                remaining()
+            except WaveformError as error:
+                if error.code == "canceled":
+                    return True
+                raise
+            return False
+
         try:
-            if os.name == "nt":
-                args = [ffmpeg, "-v", "error", "-xerror", "-nostdin", "-i", str(request.path),
-                        "-ac", "1", "-ar", str(request.rate), "-f", "s16le", "-"]
-                proc = WIN_CONSOLE.popen(
-                    args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                    stderr=subprocess.DEVNULL, bufsize=0)
-            else:
-                args = [ffmpeg, "-v", "error", "-xerror", "-nostdin", "-protocol_whitelist", "file,pipe",
-                        "-i", f"/dev/fd/{fd}", "-ac", "1", "-ar", str(request.rate), "-f", "s16le", "-"]
-                proc = subprocess.Popen(
-                    args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                    bufsize=0, pass_fds=(fd,), start_new_session=True)
-        except FileNotFoundError as e:
-            raise WaveformError("ffmpeg_missing", "没有 ffmpeg") from e
+            proc = MEDIA.start_pcm(request.path, request.rate, stderr=subprocess.DEVNULL,
+                                   timeout=remaining(), cancel_requested=preflight_canceled)
+        except MEDIA.MediaError as e:
+            if e.code == "media_missing":
+                raise WaveformError("media_missing", "没有原生媒体解码器") from e
+            if e.code == "cancelled":
+                raise WaveformError("canceled", "波形生成已取消") from e
+            if e.code == "timeout":
+                raise WaveformError("timeout", "波形生成超时") from e
+            raise WaveformError("decode_failed", "无法启动原生媒体解码") from e
         except OSError as e:
-            raise WaveformError("decode_failed", "无法启动 ffmpeg") from e
+            raise WaveformError("decode_failed", "无法启动原生媒体解码") from e
         readers: list[threading.Thread] = []
         try:
             return _read_peaks(proc, request, remaining, readers)

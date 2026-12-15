@@ -112,17 +112,23 @@ annotate / romaji / render / kana / counters / invariants / thresholds
 ### 2.1 数据根目录
 
 ```text
-开发：
-  <repo>/data
+Windows 当前数据根（已实施）：
 
-打包：
-  ~/Library/Application Support/momo uta/data
-  可用 MOMO_HOME 覆盖
+```text
+资源根 SOURCE_ROOT：开发 checkout；frozen bundle 的 PyInstaller _MEIPASS
+资源 SOURCE_DATA：SOURCE_ROOT\\data；TABLES / CORPUS / CONFIG / EVAL 均固定在资源根
+状态根 STATE_ROOT：开发 %LOCALAPPDATA%\\momo uta dev；frozen %LOCALAPPDATA%\\momo uta
+状态数据 STATE_DATA：STATE_ROOT\\data；歌词、配置、歌单、导入、缓存、人声、日志和临时文件写入此处
+覆盖优先级：MOMO_STATE_HOME → MOMO_HOME → NIHONCO_HOME → 模式默认值
+ROOT / DATA 兼容别名指向 STATE_ROOT / STATE_DATA
+```
+
+新开发状态首次启动不会迁移、回读、扫描、覆盖或删除 checkout 中已有的运行数据。显式 `MOMO_STATE_HOME` 也覆盖状态路径，但不改变资源根。开发入口调用 `bootstrap()` 创建状态目录并复制缺失的默认 curated 字典；工具/eval 路径固定使用资源根，不跟随用户状态覆盖。
 ```
 
 ```text
 本文表格里的 data/... 都相对于这个根目录。
-只读表/静态文件在 .app 的 Resources，不在用户数据根。
+只读表/静态文件在 checkout 或 Windows frozen bundle 内的资源目录，不在用户数据根。
 ```
 
 ### 2.2 权威数据

@@ -31,14 +31,6 @@ from momo_uta_app import logsetup
 from momo_uta_app.desktop_bridge import momo_app_call
 
 
-def _bundle_path() -> None:
-    """让 full 包里的 ffmpeg 优先于系统 PATH。"""
-    import os
-    b = BUNDLE / "bin"
-    if b.is_dir():
-        os.environ["PATH"] = str(b) + os.pathsep + os.environ.get("PATH", "")
-
-
 def _wait_for_shutdown(window, attempt: int, timeout: float = 5.0) -> bool | None:
     """等完整的 JS Promise 回调返回后再允许销毁窗口。"""
     completed = threading.Event()
@@ -119,8 +111,8 @@ def _acquire_instance_lock(path: str | Path | None = None):
         import fcntl
     except ImportError:                       # pragma: no cover - macOS target
         return None
-    from momo_yomi.paths import ROOT
-    p = Path(path) if path is not None else ROOT / "data" / "app.lock"
+    from momo_yomi.paths import APP_LOCK
+    p = Path(path) if path is not None else APP_LOCK
     p.parent.mkdir(parents=True, exist_ok=True)
     fh = open(p, "a+", encoding="utf-8")
     try:
@@ -202,7 +194,6 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
     if log_path:
         print(f"日志：{log_path}")
     diag.log("app", f"frozen={getattr(sys, 'frozen', False)} exe={sys.executable} bundle={BUNDLE}")
-    _bundle_path()
     missing = TOOLS.missing_tools()
     if missing:
         diag.log("tools", "missing: " + ", ".join(missing))
@@ -214,6 +205,7 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
     srv = make_server(0)                     # 随机端口，不占 8766
     port = srv.server_address[1]
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    VOC.start_model_prefetch()
 
     shutdown_lock = threading.Lock()
     shutdown = {"attempt": 0, "pending": False, "ok": False}

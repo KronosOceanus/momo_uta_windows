@@ -39,6 +39,7 @@ class H(BaseHTTPRequestHandler):
     GET = {
         "/api/pl": "_get_playlists",
         "/api/library": "_get_library",
+        "/api/vocals/model": "_get_vocals_model",
     }
     POST = {
         "/api/pl": "_post_pl",
@@ -408,6 +409,10 @@ class H(BaseHTTPRequestHandler):
 
     def _get_active_jobs(self):
         return self._json({"ok": True, "jobs": SVC_JOBS.active_vocals()})
+
+    def _get_vocals_model(self):
+        from ..core import vocals as VOC
+        return self._json(VOC.model_prefetch_status())
 
     def _post_cancel_job(self, job_id):
         job = SVC_JOBS.cancel_job(job_id)

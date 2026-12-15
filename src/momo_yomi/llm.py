@@ -8,10 +8,11 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import time
 import urllib.request
 
-from .common import CACHE as _CACHE, ROOT
+from .paths import CACHE as _CACHE, SOURCE_ROOT
 CACHE = _CACHE / "llm"
 ENDPOINT = "https://api.deepseek.com/chat/completions"
 MODEL = os.environ.get("LLM_MODEL", "deepseek-chat")
@@ -32,11 +33,12 @@ def api_key() -> str:
     k = os.environ.get("DEEPSEEK_API_KEY")
     if k:
         return k
-    env = ROOT / ".env"
-    if env.exists():
-        for line in env.read_text(encoding="utf-8").splitlines():
-            if line.startswith("DEEPSEEK_API_KEY="):
-                return line.split("=", 1)[1].strip()
+    if not getattr(sys, "frozen", False):
+        env = SOURCE_ROOT / ".env"
+        if env.is_file():
+            for line in env.read_text(encoding="utf-8").splitlines():
+                if line.startswith("DEEPSEEK_API_KEY="):
+                    return line.split("=", 1)[1].strip()
     raise RuntimeError("没有 DEEPSEEK_API_KEY（放 .env 或环境变量）")
 
 

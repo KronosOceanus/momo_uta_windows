@@ -1,4 +1,8 @@
-# 桃歌 Windows 版开发方案
+# 桃歌 Windows 版开发方案（历史）
+
+> 归档（2026-12-14）：本文记录 1.6.13 时期的设计、UMX-HQ 尝试与自建 FFmpeg 回滚过程。
+> **本文是历史决策，不是当前实现/发布依据**：其中“full 预置权重、FFmpeg 参与媒体/播放、以旧格式矩阵为支持承诺”等内容均须以当前 [windows-todo.md](../windows-todo.md) 和 `docs/implementation/windows/` 下方案为准；方案 01/06 落地目标是原生媒体与不随包权重。
+> 现状与待办见 [windows-todo.md](../windows-todo.md)；1.6.14 已切回 Demucs，行文中 UMX 相关内容仅为历史。
 
 > 状态：定稿 v2（2026-12-08，关键决策已收口）
 > 基线：`momo_uta` v1.6.12（macOS 版，`D:\AI\momo_uta`）

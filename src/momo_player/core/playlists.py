@@ -10,11 +10,11 @@ from __future__ import annotations
 
 import time
 
-from momo_yomi.paths import ROOT
+from momo_yomi.paths import CURATED
 
 from . import fsio as FS
 
-FILE = ROOT / "data" / "curated" / "playlists.json"
+FILE = CURATED / "playlists.json"
 DEFAULT_ID = "default"
 DEFAULT_NAME = "默认歌单"
 

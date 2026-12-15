@@ -175,16 +175,8 @@ class TestVocalCacheModel(unittest.TestCase):
 
 
 class TestBundledDemucsModel(unittest.TestCase):
-    def test_model_repo_argument_is_added_only_when_bundled(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            repo = root / "models" / "htdemucs"
-            repo.mkdir(parents=True)
-            with patch.object(vocals_mod, "BUNDLE", root):
-                self.assertEqual(vocals_mod._bundled_model_repo_args(), ["--repo", str(repo)])
-            repo.rmdir()
-            with patch.object(vocals_mod, "BUNDLE", root):
-                self.assertEqual(vocals_mod._bundled_model_repo_args(), [])
+    def test_model_repo_argument_is_never_added_after_weight_removal(self):
+        self.assertEqual(vocals_mod._bundled_model_repo_args(), [])
 
 
 class TestVocalTimeout(unittest.TestCase):
@@ -205,20 +197,23 @@ class TestVocalTimeout(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             def fake_run(cmd, **kwargs):
-                if "--two-stems=vocals" in cmd:
-                    out = Path(cmd[cmd.index("-o") + 1]) / "model" / "song"
-                    out.mkdir(parents=True)
-                    (out / "vocals.wav").write_bytes(b"raw")
-                else:
-                    Path(cmd[-1]).write_bytes(b"converted")
+                self.assertEqual(Path(cmd[-1]).name, "demucs-input.wav")
+                out = Path(cmd[cmd.index("-o") + 1]) / "model" / "song"
+                out.mkdir(parents=True)
+                (out / "vocals.wav").write_bytes(b"raw")
                 return type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+
+            def fake_to_wav(src, dst, **kwargs):
+                Path(dst).write_bytes(b"converted")
             begin_commit = Mock(side_effect=vocals_mod.Cancelled("job cancel requested"))
             ticket = vocals_mod.Ticket("commit-rejected", begin_commit=begin_commit)
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
                  patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
                  patch.object(vocals_mod, "installed", return_value=True), \
                  patch.object(vocals_mod, "_demucs_cmd", return_value=["demucs"]), \
-                 patch.object(vocals_mod.TOOLS, "find_tool", return_value="ffmpeg"), \
+                 patch.object(vocals_mod.MEDIA, "probe", return_value={
+                     "duration": 1.0, "sampleRate": 44_100.0, "channels": 2}), \
+                 patch.object(vocals_mod.MEDIA, "to_wav", side_effect=fake_to_wav) as to_wav, \
                  patch.object(vocals_mod, "_run_process", side_effect=fake_run), \
                  patch.object(vocals_mod, "analyze", return_value={
                      "duration": 1, "ratio": 1, "floor": 0, "threshold": 0
@@ -226,6 +221,7 @@ class TestVocalTimeout(unittest.TestCase):
                 with self.assertRaises(vocals_mod.Cancelled):
                     vocals_mod._separate("commit-rejected", "audio", ticket=ticket)
             begin_commit.assert_called_once_with()
+            self.assertEqual(to_wav.call_count, 2)
             self.assertFalse((root / "vocals" / "commit-rejected" / "meta.json").exists())
             self.assertFalse((root / "vocals" / "commit-rejected" / "vocals.wav").exists())
 
@@ -257,11 +253,42 @@ class TestVocalTimeout(unittest.TestCase):
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
                  patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
                  patch.object(vocals_mod, "installed", return_value=True), \
+                 patch.object(vocals_mod.MEDIA, "probe", return_value={
+                     "duration": 1.0, "sampleRate": 44_100.0, "channels": 2}), \
+                 patch.object(vocals_mod.MEDIA, "to_wav", side_effect=lambda _src, dst, **_kw:
+                              Path(dst).write_bytes(b"wav")), \
                  patch.object(vocals_mod, "_run_process",
                               side_effect=RuntimeError("人声分离执行超时")):
                 with self.assertRaises(RuntimeError) as cm:
                     vocals_mod._separate("uid-timeout", str(root / "a.mp3"))
             self.assertIn("超时", str(cm.exception))
+            self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
+
+    def test_media_probe_timeout_maps_to_separation_timeout_and_cleans_tmp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
+                 patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
+                 patch.object(vocals_mod, "installed", return_value=True), \
+                 patch.object(vocals_mod.MEDIA, "probe",
+                              side_effect=vocals_mod.MEDIA.MediaError("timeout", "probe timed out")):
+                with self.assertRaises(vocals_mod.SeparationTimeout) as caught:
+                    vocals_mod._separate("probe-timeout", str(root / "input.wav"))
+            self.assertEqual(caught.exception.code, "timeout")
+            self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
+
+    def test_media_cancel_maps_to_cancelled_and_cleans_tmp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ticket = vocals_mod.Ticket("probe-cancel")
+            ticket._cancel.set()
+            with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
+                 patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
+                 patch.object(vocals_mod, "installed", return_value=True), \
+                 patch.object(vocals_mod.MEDIA, "probe",
+                              side_effect=vocals_mod.MEDIA.MediaError("cancelled")):
+                with self.assertRaises(vocals_mod.Cancelled):
+                    vocals_mod._separate("probe-cancel", str(root / "input.wav"), ticket=ticket)
             self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
 
     @unittest.skipUnless(sys.platform == "darwin", "POSIX process-group test; Windows process-tree coverage is added in M6")

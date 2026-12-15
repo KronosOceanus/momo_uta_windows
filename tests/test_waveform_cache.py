@@ -13,10 +13,11 @@ from pathlib import Path
 from unittest.mock import patch
 
 from momo_player.core import waveform
+from momo_player.core.platform_win import console
 
 
 _REAL_POPEN = subprocess.Popen
-_REAL_WIN_SPAWN = waveform.WIN_CONSOLE.popen
+_REAL_WIN_SPAWN = console.popen
 _REAL_SPAWN = _REAL_WIN_SPAWN if os.name == "nt" else _REAL_POPEN
 _SAMPLE = struct.pack("<hhhhhhh", -32768, 16384, 0, 32767, -8192, 8192, 4096)
 _EMIT_PCM = f"import os; os.write(1, {_SAMPLE!r})"
@@ -47,31 +48,24 @@ class TestWaveform(unittest.TestCase):
                 self.skipTest("symlink privilege is unavailable")
             raise
 
-    def spawn_patch(self, side_effect):
-        target = waveform.WIN_CONSOLE if os.name == "nt" else waveform.subprocess
-        attribute = "popen" if os.name == "nt" else "Popen"
-        return patch.object(target, attribute, side_effect=side_effect)
-
     def mock_decoder(self, program):
         procs = []
-        self.enterContext(patch.object(waveform.TOOLS, "find_tool", return_value="ffmpeg"))
 
-        def spawn(args, **kwargs):
-            self.assertIs(kwargs["stderr"], subprocess.DEVNULL)
-            self.assertIs(kwargs["stdin"], subprocess.DEVNULL)
+        def start_pcm(path, rate, *, stderr=subprocess.PIPE, timeout=10, cancel_requested=lambda: False):
+            self.assertTrue(Path(path).is_file())
+            self.assertEqual(rate, waveform.RATE)
+            self.assertIs(stderr, subprocess.DEVNULL)
+            kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=stderr, bufsize=0)
             if os.name == "nt":
-                self.assertIn("-i", args)
-                self.assertTrue(Path(args[args.index("-i") + 1]).is_file())
-                proc = _REAL_SPAWN([sys.executable, "-c", program], **kwargs)
+                proc = _REAL_WIN_SPAWN([sys.executable, "-c", program], **kwargs)
             else:
-                fd, = kwargs["pass_fds"]
-                self.assertEqual(args[args.index("-i") + 1], f"/dev/fd/{fd}")
-                self.assertTrue(kwargs["start_new_session"])
-                proc = _REAL_POPEN([sys.executable, "-c", program], **kwargs)
+                proc = _REAL_POPEN([sys.executable, "-c", program],
+                                   **kwargs, start_new_session=True)
             procs.append(proc)
             return proc
 
-        self.enterContext(self.spawn_patch(spawn))
+        self.enterContext(patch.object(waveform.MEDIA, "start_pcm", side_effect=start_pcm))
         return procs
 
     def assert_code(self, code, call, **kwargs):
@@ -114,14 +108,15 @@ class TestWaveform(unittest.TestCase):
         replacement.replace(self.audio)
         self.assertNotEqual(waveform.prepare(self.audio).key, original.key)
 
-    def test_missing_audio_and_missing_ffmpeg_preserve_sync_errors(self):
+    def test_missing_audio_and_missing_media_helper_preserve_sync_errors(self):
         with self.assertRaises(waveform.WaveformError) as caught:
             waveform.prepare(self.root / "missing.wav")
         self.assertEqual(caught.exception.code, "audio_not_found")
         self.assertEqual(waveform.peaks(self.root), {"error": "音频文件不存在"})
-        with patch.object(waveform.TOOLS, "find_tool", return_value=None):
-            self.assert_code("ffmpeg_missing", self.generate)
-            self.assertEqual(waveform.peaks(self.audio), {"error": "没有 ffmpeg"})
+        with patch.object(waveform.MEDIA, "start_pcm",
+                          side_effect=waveform.MEDIA.MediaError("media_missing")):
+            self.assert_code("media_missing", self.generate)
+            self.assertEqual(waveform.peaks(self.audio), {"error": "没有原生媒体解码器"})
         self.assert_no_cache()
 
     def test_nonblocking_cache_hit_with_valid_peaks_and_exact_partial_bucket(self):
@@ -136,7 +131,7 @@ class TestWaveform(unittest.TestCase):
         self.assertEqual(len(procs), 1)
         self.assert_reaped(procs[0])
         with patch.object(waveform, "_key_lock", side_effect=AssertionError("cache took job lock")), \
-             patch.object(waveform.TOOLS, "find_tool", side_effect=AssertionError("cache looked for ffmpeg")):
+             patch.object(waveform.MEDIA, "start_pcm", side_effect=AssertionError("cache looked for media helper")):
             self.assertEqual(waveform.cached(self.request), out)
             self.assertEqual(waveform.peaks(self.audio), out)
 
@@ -198,10 +193,13 @@ class TestWaveform(unittest.TestCase):
 
     def test_nonzero_exit_empty_output_and_misaligned_sample_never_cache(self):
         for program in [_EMIT_PCM + "; raise SystemExit(1)", "pass", "import os; os.write(1, b'x')"]:
-            with self.subTest(program=program), patch.object(waveform.TOOLS, "find_tool", return_value="ffmpeg"):
-                with self.spawn_patch(lambda *args, **kw:
-                                       _REAL_SPAWN([sys.executable, "-c", program], **kw)):
-                    self.assert_code("decode_failed", self.generate)
+            with self.subTest(program=program), patch.object(
+                    waveform.MEDIA, "start_pcm",
+                    side_effect=lambda *args, **kw: _REAL_SPAWN(
+                        [sys.executable, "-c", program], stdin=subprocess.DEVNULL,
+                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+                        **({} if os.name == "nt" else {"start_new_session": True}))):
+                self.assert_code("decode_failed", self.generate)
                 self.assert_no_cache()
 
     def test_output_is_capped(self):
@@ -233,7 +231,7 @@ class TestWaveform(unittest.TestCase):
         acquired = threading.Event()
         cancel = threading.Event()
         with patch.object(waveform, "_SEM", slot), slot, \
-             patch.object(waveform.TOOLS, "find_tool", side_effect=AssertionError("started decoder")):
+             patch.object(waveform.MEDIA, "start_pcm", side_effect=AssertionError("started media helper")):
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(self.generate, on_stage=lambda _: acquired.set(),
                                      cancel_requested=lambda: acquired.is_set() and cancel.is_set())
@@ -272,20 +270,25 @@ class TestWaveform(unittest.TestCase):
         cancel = threading.Event()
         seen = []
 
-        def spawn(*args, **kw):
+        def start_pcm(path, rate, *, stderr=subprocess.PIPE, timeout=10, cancel_requested=lambda: False):
             program = _EMIT_PCM
             if not seen:
                 program += f"; open({str(marker)!r}, 'w').close(); import time; time.sleep(30)"
             else:
                 self.assert_reaped(seen[0])
-            proc = _REAL_SPAWN([sys.executable, "-c", program], **kw)
+            kwargs = dict(stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=stderr, bufsize=0)
+            if os.name == "nt":
+                proc = _REAL_WIN_SPAWN([sys.executable, "-c", program], **kwargs)
+            else:
+                proc = _REAL_POPEN([sys.executable, "-c", program],
+                                   **kwargs, start_new_session=True)
             seen.append(proc)
             return proc
 
         slot = threading.BoundedSemaphore(1)
         with patch.object(waveform, "_SEM", slot), \
-             patch.object(waveform.TOOLS, "find_tool", return_value="ffmpeg"), \
-             self.spawn_patch(spawn), \
+             patch.object(waveform.MEDIA, "start_pcm", side_effect=start_pcm), \
              ThreadPoolExecutor(max_workers=2) as pool:
             running = threading.Event()
 

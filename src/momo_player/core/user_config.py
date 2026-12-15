@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from momo_yomi import config as YC
-from momo_yomi.paths import ROOT
+from momo_yomi.paths import STATE_DATA
 
 from . import fsio as FS
 
-FILE = ROOT / "data" / "config.json"
+FILE = STATE_DATA / "config.json"
 LOCK = FILE.with_suffix(".lock")
 
 

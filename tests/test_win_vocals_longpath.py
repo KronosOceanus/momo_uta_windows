@@ -26,22 +26,24 @@ class TestWindowsVocalsLongPath(unittest.TestCase):
             temp_root = deep / "temporary-demucs"
 
             def run(command, **_kwargs):
-                if command[0] == "demucs":
-                    output = Path(command[command.index("-o") + 1])
-                    stem = Path(command[-1]).stem
-                    vocals_path = output / "htdemucs" / vocals.MODEL / stem / "vocals.wav"
-                    vocals_path.parent.mkdir(parents=True)
-                    vocals_path.write_bytes(b"separated")
-                else:
-                    Path(command[-1]).write_bytes(b"converted")
+                self.assertEqual(Path(command[-1]).name, "demucs-input.wav")
+                output = Path(command[command.index("-o") + 1])
+                vocals_path = output / "htdemucs" / vocals.MODEL / "demucs-input" / "vocals.wav"
+                vocals_path.parent.mkdir(parents=True)
+                vocals_path.write_bytes(b"separated")
                 return subprocess.CompletedProcess(command, 0, b"", b"")
+
+            def fake_to_wav(_src, dst, **_kwargs):
+                Path(dst).write_bytes(b"converted")
 
             with patch.object(vocals, "VOCALS", vocal_root), \
                  patch.object(vocals, "TMP_ROOT", temp_root), \
                  patch.object(vocals, "installed", return_value=True), \
                  patch.object(vocals, "_demucs_cmd", return_value=["demucs"]), \
+                 patch.object(vocals.MEDIA, "probe", return_value={
+                     "duration": 1.0, "sampleRate": 44_100.0, "channels": 2}), \
+                 patch.object(vocals.MEDIA, "to_wav", side_effect=fake_to_wav), \
                  patch.object(vocals, "_run_process", side_effect=run), \
-                 patch.object(vocals.TOOLS, "find_tool", return_value="ffmpeg.exe"), \
                  patch.object(vocals, "analyze", return_value={
                      "duration": 1.0, "ratio": 0.5, "floor": 0.0, "threshold": 0.1,
                  }):

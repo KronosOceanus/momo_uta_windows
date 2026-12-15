@@ -25,7 +25,6 @@ datas = [
     (str(ROOT / "data" / "corpus" / "ndl_reading_stats.json"), "data/corpus"),
     (str(ROOT / "src" / "momo_player" / "static"), "momo_player/static"),
     (str(ROOT / "assets" / "momo-uta-logo.png"), "assets"),
-    (str(ROOT / "packaging" / "licenses"), "licenses"),
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."),
     (str(ROOT / "README.md"), "."),
@@ -59,7 +58,6 @@ else:
     torch_lib = Path(torch.__file__).resolve().parent / "lib"
     binaries += [(str(path), "torch/lib") for path in torch_lib.glob("*.dll")]
     datas += collect_data_files("demucs")
-    datas += [(str(ROOT / "build" / "models" / "htdemucs"), "models/htdemucs")]
     hiddenimports += ["torch", "torchaudio", "numpy"]
     hiddenimports += collect_submodules("demucs")
 

@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import json
-from momo_yomi.paths import ROOT
+from momo_yomi.paths import curated_file
 
 from .normalize import normalize_name
 
 
-EXCLUDE_FILE = ROOT / "data" / "curated" / "lyrics_exclude.json"
-
-
 def _exclude_patterns() -> list[str]:
     try:
-        return [x.lower() for x in json.loads(EXCLUDE_FILE.read_text(encoding="utf-8")).get("patterns", [])]
+        path = curated_file("lyrics_exclude.json")
+        return [x.lower() for x in json.loads(path.read_text(encoding="utf-8")).get("patterns", [])]
     except Exception:
         return []
 

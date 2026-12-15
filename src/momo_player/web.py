@@ -24,7 +24,7 @@ def _frontend_cfg() -> dict:
             "speed_max": player.get("speed_max"),
         },
         "jobs": dict(CFG.get("jobs") or {}),
-        "vocals": {"auto_start": vocals.get("auto_start", True)},
+        "vocals": {"auto_start": vocals.get("auto_start", True), "model_prefetch": True},
     }
 
 
@@ -42,7 +42,7 @@ def page(nonce: str = "") -> str:
     missing = TOOLS.missing_tools()
     tool_warning = ""
     if missing:
-        tool_warning = "缺少外部工具：" + " / ".join(missing) + "。可安装或设置 MOMO_FFMPEG / MOMO_DEMUCS"
+        tool_warning = "缺少外部工具：" + " / ".join(missing) + "。外部媒体解码请设置 MOMO_FFMPEG，人声分离请安装或设置 MOMO_DEMUCS。"
     tool_warning = json.dumps(tool_warning).replace("</", "<\\/")
     inject = (f'<script{n}>window.__CFG = {cfg};'
               f'{token_js}'

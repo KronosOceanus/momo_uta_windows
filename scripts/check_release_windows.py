@@ -2,11 +2,9 @@
 """Validate the Windows x64 onedir package and bundled PE manifests."""
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
 import zipfile
 from pathlib import Path
@@ -14,14 +12,21 @@ from xml.etree import ElementTree as ET
 
 try:
     import pefile
-except ImportError as exc:  # PyInstaller installs pefile as a dependency.
-    raise SystemExit("pefile is required to validate Windows release manifests") from exc
+except ImportError:  # PyInstaller installs pefile for actual Windows release validation.
+    pefile = None
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist" / "win64"
 MANIFEST_NS = "{http://schemas.microsoft.com/SMI/2016/WindowsSettings}"
-FFMPEG_ARCHIVE_SHA256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
-HTDEMUCS_SHA256 = "8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4"
+FFMPEG_TOOL = re.compile(
+    r"^(?:ffmpeg|ffprobe|ffplay)(?:[-_.].*)?\.(?:exe|dll|pyd|bin|so(?:\.\d+)*|dylib|a|lib|zip|txt)$",
+    re.IGNORECASE,
+)
+FFMPEG_DLL = re.compile(
+    r"^(?:lib)?(?:avcodec|avformat|avutil|avdevice|avfilter|swresample|swscale|postproc)"
+    r"(?:-\d+)?\.(?:dll|pyd|bin|so(?:\.\d+)*|dylib|a|lib)$",
+    re.IGNORECASE,
+)
 TORCH_VERSION = "2.7.1+cpu"
 DEMUCS_VERSION = "4.1.0"
 NUMPY_VERSION = "1.26.4"
@@ -36,6 +41,8 @@ def project_version() -> str:
 
 
 def read_manifest(path: Path) -> ET.Element:
+    if pefile is None:
+        raise SystemExit("pefile is required to validate Windows release manifests")
     pe = pefile.PE(str(path), fast_load=True)
     pe.parse_data_directories(directories=[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_RESOURCE"]])
     resource_directory = getattr(pe, "DIRECTORY_ENTRY_RESOURCE", None)
@@ -52,6 +59,8 @@ def read_manifest(path: Path) -> ET.Element:
 
 
 def verify_pe(path: Path, expected_machine: int = 0x8664) -> None:
+    if pefile is None:
+        raise SystemExit("pefile is required to validate Windows release manifests")
     pe = pefile.PE(str(path), fast_load=True)
     if pe.FILE_HEADER.Machine != expected_machine:
         raise ValueError(f"wrong PE machine in {path}: {pe.FILE_HEADER.Machine:#x}")
@@ -61,48 +70,66 @@ def verify_pe(path: Path, expected_machine: int = 0x8664) -> None:
         raise ValueError(f"missing longPathAware=true in {path}")
 
 
+def is_forbidden_ffmpeg_member(name: str) -> bool:
+    normalized = name.replace("\\", "/")
+    parts = [part for part in normalized.split("/") if part]
+    for part in parts:
+        if part.casefold() in {"ffmpeg", "ffprobe", "ffplay"} or FFMPEG_TOOL.fullmatch(part):
+            return True
+    return bool(parts and FFMPEG_DLL.fullmatch(parts[-1]))
+
+
+def assert_no_ffmpeg_payload(names) -> None:
+    forbidden = sorted(name for name in names if is_forbidden_ffmpeg_member(str(name)))
+    if forbidden:
+        raise ValueError("FFmpeg payload is forbidden in Windows package: " + ", ".join(forbidden[:8]))
+
+
+def assert_no_model_payload(names) -> None:
+    forbidden = sorted(
+        name for name in names
+        if Path(str(name).replace("\\", "/")).suffix.casefold() in {".th", ".safetensors"}
+        or "/models/" in ("/" + str(name).replace("\\", "/")).casefold()
+    )
+    if forbidden:
+        raise ValueError("model checkpoint payload is forbidden in Windows package: "
+                         + ", ".join(forbidden[:8]))
+
+
 def validate_tree(root: Path, variant: str) -> None:
+    assert_no_ffmpeg_payload(path.relative_to(root).as_posix()
+                             for path in root.rglob("*") if path.is_file())
+    assert_no_model_payload(path.relative_to(root).as_posix()
+                            for path in root.rglob("*") if path.is_file())
     version = project_version()
     name = f"momo-uta-{variant}"
     app = root / name
     main = app / f"{name}.exe"
     helper = app / "native" / "momo-audio.exe"
-    ffmpeg = app / "bin" / "ffmpeg.exe"
-    for path in (main, helper, ffmpeg, app / "LICENSE", app / "THIRD_PARTY_NOTICES.md",
-                 app / "README-Windows.txt", app / "licenses" / "ffmpeg-GPLv3.txt",
-                 app / "licenses" / "ffmpeg-buildconf.txt", app / "BUILD-INFO.json"):
+    media_helper = app / "native" / "momo-media.exe"
+    for path in (main, helper, media_helper, app / "LICENSE", app / "THIRD_PARTY_NOTICES.md",
+                 app / "README-Windows.txt", app / "BUILD-INFO.json"):
         if not path.is_file():
             raise ValueError(f"missing package file: {path}")
     verify_pe(main)
     verify_pe(helper)
+    verify_pe(media_helper)
     if not (app / "_internal" / "momo_player" / "static").is_dir():
         raise ValueError("frozen Web assets are missing")
     info = json.loads((app / "BUILD-INFO.json").read_text("utf-8-sig"))
     if info.get("version") != version or info.get("variant") != variant:
         raise ValueError("build metadata version/variant mismatch")
-    if info.get("ffmpeg_archive_sha256") != FFMPEG_ARCHIVE_SHA256:
-        raise ValueError("FFmpeg archive provenance hash mismatch")
-    binary_hash = hashlib.sha256(ffmpeg.read_bytes()).hexdigest()
-    if info.get("ffmpeg_binary_sha256") != binary_hash:
-        raise ValueError("bundled FFmpeg binary hash mismatch")
-    result = subprocess.run([str(ffmpeg), "-version"], capture_output=True, text=True, timeout=10)
-    if result.returncode or "ffmpeg version 9.1" not in result.stdout:
-        raise ValueError(f"unexpected bundled ffmpeg: {result.stdout[:200]}")
+    if info.get("media_backend") != "Media Foundation" or info.get("bundled_ffmpeg") is not False:
+        raise ValueError("Windows package must use Media Foundation and omit FFmpeg")
+    if any(key.startswith("ffmpeg_") for key in info):
+        raise ValueError("obsolete bundled FFmpeg provenance metadata is forbidden")
+    if "htdemucs_sha256" in info:
+        raise ValueError("obsolete bundled model provenance metadata is forbidden")
     if variant == "full":
-        model_repo = app / "_internal" / "models" / "htdemucs"
-        checkpoint = model_repo / "955717e8-8726e21a.th"
-        model_yaml = model_repo / "htdemucs.yaml"
-        if not checkpoint.is_file() or not model_yaml.is_file():
-            raise ValueError("full package is missing the local htdemucs repository")
-        if hashlib.sha256(checkpoint.read_bytes()).hexdigest() != HTDEMUCS_SHA256:
-            raise ValueError("bundled HTDemucs checkpoint hash mismatch")
-        if "955717e8" not in model_yaml.read_text("ascii"):
-            raise ValueError("invalid local htdemucs.yaml signature")
         if info.get("torch") != TORCH_VERSION or info.get("torchaudio") != TORCH_VERSION:
             raise ValueError("full package Torch version mismatch")
-        if info.get("demucs") != DEMUCS_VERSION or info.get("numpy") != NUMPY_VERSION \
-                or info.get("htdemucs_sha256") != HTDEMUCS_SHA256:
-            raise ValueError("full package Demucs/NumPy/model metadata mismatch")
+        if info.get("demucs") != DEMUCS_VERSION or info.get("numpy") != NUMPY_VERSION:
+            raise ValueError("full package Demucs/NumPy metadata mismatch")
         if not list((app / "_internal" / "torch" / "lib").glob("*.dll")):
             raise ValueError("full package is missing torch/lib DLLs")
         third_party_licenses = app / "_internal" / "licenses" / "third-party"
@@ -127,16 +154,13 @@ def main() -> int:
         if broken:
             raise SystemExit(f"corrupt zip member: {broken}")
         names = set(package.namelist())
+        assert_no_ffmpeg_payload(names)
+        assert_no_model_payload(names)
         prefix = f"momo-uta-{variant}/"
         required_members = [f"{prefix}momo-uta-{variant}.exe",
-                            f"{prefix}native/momo-audio.exe", f"{prefix}bin/ffmpeg.exe",
+                            f"{prefix}native/momo-audio.exe", f"{prefix}native/momo-media.exe",
                             f"{prefix}LICENSE", f"{prefix}THIRD_PARTY_NOTICES.md",
-                            f"{prefix}README-Windows.txt", f"{prefix}licenses/ffmpeg-buildconf.txt"]
-        if variant == "full":
-            required_members.extend([
-                f"{prefix}_internal/models/htdemucs/955717e8-8726e21a.th",
-                f"{prefix}_internal/models/htdemucs/htdemucs.yaml",
-            ])
+                            f"{prefix}README-Windows.txt", f"{prefix}BUILD-INFO.json"]
         for relpath in required_members:
             if relpath not in names:
                 raise SystemExit(f"missing archive member: {relpath}")

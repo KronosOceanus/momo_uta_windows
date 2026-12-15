@@ -1,30 +1,13 @@
 # Third-Party Notices
 
 momo uta 本身使用 MIT License。  
-打包版包含以下第三方程序或库。
+Windows 发行包使用 Media Foundation 原生媒体 helper，不包含 FFmpeg executable、FFmpeg 动态库或 FFmpeg license file。`MOMO_FFMPEG` 只用于用户自行配置的 bundle 外部 fallback，不随本项目分发。
 
-## FFmpeg（Windows thin/full 与 macOS full）
+## FFmpeg（macOS full）
 
-Windows 发行构建目前固定使用 Gyan.dev FFmpeg 9.1 essentials：
+macOS full 包仍包含 FFmpeg；对应构建版本、哈希、许可证和源码获取材料须以 macOS 构建实际内容另行核验并记录。
 
-```text
-版本：9.1-essentials_build-www.gyan.dev
-来源：https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
-许可证：GNU General Public License v3
-用途：m4a/aac 音频解码
-SHA-256（压缩包）：`b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd`
-```
-
-Windows 包随带：
-
-```text
-bin/ffmpeg.exe
-licenses/ffmpeg-GPLv3.txt
-```
-
-macOS full 包也随带 FFmpeg；当前需在发布前补齐对应构建版本与哈希。
-
-FFmpeg 源代码：https://ffmpeg.org/ 。Windows 构建来源及精确 SHA-256 由构建脚本校验；发布时须同时提供该构建的源码获取方式和配置选项。
+FFmpeg 项目：https://ffmpeg.org/ 。
 
 ## full 变体：Torch、torchaudio 与 NumPy
 
@@ -45,15 +28,14 @@ full 包将这些 distributions 随附的 LICENSE/COPYING/NOTICE 文件保存在
 ```text
 代码：Demucs 4.1.0，MIT License
 源码：https://github.com/adefossez/demucs/tree/v4.1.0
-预训练模型：HTDemucs (955717e8-8726e21a.th)
-来源：https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th
-SHA-256：8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4
-用途：full 包离线人声分离
+预训练模型：HTDemucs（运行时按需下载，不随 Windows 包分发）
+模型仓库：https://huggingface.co/adefossez/HTDemucs
+用途：full 包运行时人声分离
 ```
 
-代码仓库的 MIT License 不自动覆盖预训练权重。该 checkpoint 的再分发授权尚未完成独立审查，因此 full 构建仅用于内部验证；未确认权重许可、训练数据限制和适用条款前，不得公开发布或转发含权重的 full 包。
+Windows full 包只随附 Demucs/Torch 代码及其许可证文件；模型文件由用户在运行时下载到自己的状态缓存。代码仓库的 MIT License 不自动覆盖预训练权重；在确认权重、训练数据和适用条款前，项目不把模型文件打进公开 Windows 包，也不把冷缓存下载写成已完成的发布验收。
 
 ## 说明
 
 这些组件以独立可执行文件或独立动态库形式随包分发。  
-发布或再分发时应保留上述许可证和版权声明，并满足 FFmpeg 对应构建源码义务。
+macOS full 包中的 FFmpeg 仍须按其实际构建保留对应许可证、版权声明及源码/配置获取材料。

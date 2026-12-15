@@ -19,14 +19,9 @@ $OutRoot = Join-Path $Root 'dist\win64'
 $VariantRoot = Join-Path $OutRoot $Variant
 $Name = "momo-uta-$Variant"
 $AppDir = Join-Path $VariantRoot $Name
-$FfmpegZip = Join-Path $Root 'build\ffmpeg-9.1-essentials_build.zip'
-$FfmpegUrl = 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip'
-$FfmpegSha256 = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 $TorchVersion = '2.7.1+cpu'
 $DemucsVersion = '4.1.0'
 $NumpyVersion = '1.26.4'
-$ModelUrl = 'https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th'
-$ModelSha256 = '8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4'
 
 $Project = Get-Content -LiteralPath (Join-Path $Root 'pyproject.toml') -Raw
 $VersionMatch = [regex]::Match($Project, '(?m)^version\s*=\s*"([^"]+)"')
@@ -59,30 +54,6 @@ VSVersionInfo(
 "@
 Set-Content -LiteralPath $VersionFile -Value $VersionResource -Encoding utf8
 
-if (-not (Test-Path -LiteralPath $FfmpegZip)) {
-    New-Item -ItemType Directory -Force (Split-Path $FfmpegZip) | Out-Null
-    Invoke-WebRequest -Uri $FfmpegUrl -OutFile $FfmpegZip
-}
-$ActualHash = (Get-FileHash -LiteralPath $FfmpegZip -Algorithm SHA256).Hash.ToLowerInvariant()
-if ($ActualHash -ne $FfmpegSha256) {
-    Remove-Item -LiteralPath $FfmpegZip -Force
-    throw "FFmpeg SHA-256 mismatch: expected $FfmpegSha256, got $ActualHash"
-}
-$FfmpegExtract = Join-Path $Root 'build\ffmpeg-9.1'
-if ($Clean -and (Test-Path -LiteralPath $FfmpegExtract)) {
-    Remove-Item -LiteralPath $FfmpegExtract -Recurse -Force
-}
-if (-not (Test-Path -LiteralPath $FfmpegExtract)) {
-    Expand-Archive -LiteralPath $FfmpegZip -DestinationPath $FfmpegExtract
-}
-$Ffmpeg = Get-ChildItem -LiteralPath $FfmpegExtract -Filter 'ffmpeg.exe' -File -Recurse |
-    Select-Object -First 1
-if (-not $Ffmpeg) { throw 'Pinned FFmpeg archive did not contain ffmpeg.exe.' }
-$FfmpegVersion = (& $Ffmpeg.FullName -version | Select-Object -First 1)
-if ($FfmpegVersion -notmatch 'ffmpeg version 9\.1(?:[-\s]|$)') {
-    throw "Unexpected FFmpeg build: $FfmpegVersion"
-}
-
 if ($Variant -eq 'full') {
     $FullDependencyCheck = @'
 from importlib.metadata import version
@@ -96,18 +67,6 @@ print(f'numpy={numpy.__version__} torch={torch.__version__} torchaudio={torchaud
 '@
     $FullDependencyCheck | & $Python -
     if ($LASTEXITCODE -ne 0) { throw 'Full build requires torch/torchaudio 2.7.1+cpu and demucs 4.1.0.' }
-    $ModelArchive = Join-Path $Root 'build\955717e8-8726e21a.th'
-    if (-not (Test-Path -LiteralPath $ModelArchive)) {
-        Invoke-WebRequest -Uri $ModelUrl -OutFile $ModelArchive
-    }
-    $ActualModelHash = (Get-FileHash -LiteralPath $ModelArchive -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($ActualModelHash -ne $ModelSha256) {
-        throw "HTDemucs checkpoint SHA-256 mismatch: expected $ModelSha256, got $ActualModelHash"
-    }
-    $ModelDir = Join-Path $Root 'build\models\htdemucs'
-    New-Item -ItemType Directory -Force $ModelDir | Out-Null
-    Copy-Item -LiteralPath $ModelArchive -Destination (Join-Path $ModelDir '955717e8-8726e21a.th') -Force
-    "models: ['955717e8']" | Set-Content -LiteralPath (Join-Path $ModelDir 'htdemucs.yaml') -Encoding ascii
 }
 
 $CMakeBuild = Join-Path $Root 'build\momo-audio-win-release'
@@ -132,7 +91,9 @@ if ($env:MOMO_CMAKE_BUILD) {
 cmake --build $CMakeBuild --config Release --parallel
 if ($LASTEXITCODE -ne 0) { throw 'Native audio helper build failed.' }
 $NativeHelper = Join-Path $Root 'dist\native\momo-audio.exe'
+$MediaHelper = Join-Path $Root 'dist\native\momo-media.exe'
 if (-not (Test-Path -LiteralPath $NativeHelper)) { throw "Missing native helper: $NativeHelper" }
+if (-not (Test-Path -LiteralPath $MediaHelper)) { throw "Missing native media helper: $MediaHelper" }
 
 $IconFile = Join-Path $Root 'build\momo-uta.ico'
 $env:MOMO_WINDOWS_ICON = $IconFile
@@ -156,32 +117,26 @@ if ($Clean) { $PyInstallerArgs = @('--clean') + $PyInstallerArgs }
 & $Python -m PyInstaller @PyInstallerArgs
 if ($LASTEXITCODE -ne 0) { throw 'PyInstaller build failed.' }
 
-New-Item -ItemType Directory -Force (Join-Path $AppDir 'native'),
-    (Join-Path $AppDir 'bin'), (Join-Path $AppDir 'licenses') | Out-Null
-Copy-Item -LiteralPath $NativeHelper -Destination (Join-Path $AppDir 'native\momo-audio.exe') -Force
-Copy-Item -LiteralPath $Ffmpeg.FullName -Destination (Join-Path $AppDir 'bin\ffmpeg.exe') -Force
-Copy-Item -LiteralPath (Join-Path $Root 'packaging\licenses\ffmpeg-GPLv3.txt') `
-    -Destination (Join-Path $AppDir 'licenses\ffmpeg-GPLv3.txt') -Force
-$OldErrorActionPreference = $ErrorActionPreference
-try {
-    $ErrorActionPreference = 'Continue'
-    $BuildConfOutput = & $Ffmpeg.FullName -buildconf 2>&1
-    $BuildConfExitCode = $LASTEXITCODE
-} finally {
-    $ErrorActionPreference = $OldErrorActionPreference
+# Incremental builds can retain payloads from the previous bundled-FFmpeg layout.
+$AppRootPrefix = [System.IO.Path]::GetFullPath($AppDir).TrimEnd('\') + '\'
+$LegacyFfmpegFiles = @(
+    'bin\ffmpeg.exe', 'bin\ffprobe.exe', 'bin\ffplay.exe',
+    'licenses\ffmpeg-GPLv3.txt', 'licenses\ffmpeg-buildconf.txt',
+    '_internal\licenses\ffmpeg-GPLv3.txt', '_internal\licenses\ffmpeg-buildconf.txt'
+)
+foreach ($RelativeFile in $LegacyFfmpegFiles) {
+    $LegacyFile = [System.IO.Path]::GetFullPath((Join-Path $AppDir $RelativeFile))
+    if (-not $LegacyFile.StartsWith($AppRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clean path outside package root: $LegacyFile"
+    }
+    if (Test-Path -LiteralPath $LegacyFile -PathType Leaf) {
+        Remove-Item -LiteralPath $LegacyFile -Force
+    }
 }
-if ($BuildConfExitCode -ne 0) { throw 'Unable to read FFmpeg build configuration.' }
-$FfmpegBuildConfig = (@($BuildConfOutput | ForEach-Object {
-    if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message }
-    else { $_.ToString() }
-}) -join [Environment]::NewLine)
-@(
-    'FFmpeg 9.1 essentials build configuration'
-    "Source archive: $FfmpegUrl"
-    "Source archive SHA-256: $FfmpegSha256"
-    ''
-    $FfmpegBuildConfig
-) | Set-Content -LiteralPath (Join-Path $AppDir 'licenses\ffmpeg-buildconf.txt') -Encoding utf8
+
+New-Item -ItemType Directory -Force (Join-Path $AppDir 'native') | Out-Null
+Copy-Item -LiteralPath $NativeHelper -Destination (Join-Path $AppDir 'native\momo-audio.exe') -Force
+Copy-Item -LiteralPath $MediaHelper -Destination (Join-Path $AppDir 'native\momo-media.exe') -Force
 Copy-Item -LiteralPath (Join-Path $Root 'packaging\README-Windows.txt') -Destination $AppDir -Force
 Copy-Item -LiteralPath (Join-Path $Root 'LICENSE') -Destination $AppDir -Force
 Copy-Item -LiteralPath (Join-Path $Root 'THIRD_PARTY_NOTICES.md') -Destination $AppDir -Force
@@ -190,14 +145,12 @@ $Meta = [ordered]@{
     version = $Version
     variant = $Variant
     architecture = 'x64'
-    ffmpeg = $FfmpegVersion
-    ffmpeg_archive_sha256 = $FfmpegSha256
-    ffmpeg_binary_sha256 = (Get-FileHash -LiteralPath $Ffmpeg.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    media_backend = 'Media Foundation'
+    bundled_ffmpeg = $false
     torch = if ($Variant -eq 'full') { $TorchVersion } else { $null }
     torchaudio = if ($Variant -eq 'full') { $TorchVersion } else { $null }
     demucs = if ($Variant -eq 'full') { $DemucsVersion } else { $null }
     numpy = if ($Variant -eq 'full') { $NumpyVersion } else { $null }
-    htdemucs_sha256 = if ($Variant -eq 'full') { $ModelSha256 } else { $null }
     build_commit = (git rev-parse --short HEAD)
 }
 $Meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $AppDir 'BUILD-INFO.json') -Encoding utf8

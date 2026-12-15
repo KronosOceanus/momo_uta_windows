@@ -29,8 +29,7 @@ data/lyrics/.lock
 ```
 
 ```text
-开发时 data = 项目/data；
-打包后 data = ~/Library/Application Support/momo uta/data。
+Windows nhlrc 当前均存放在 `STATE_DATA` 下：开发 `%LOCALAPPDATA%\\momo uta dev\\data`；打包 `%LOCALAPPDATA%\\momo uta\\data`。状态根覆盖优先级为 `MOMO_STATE_HOME` → `MOMO_HOME` → `NIHONCO_HOME`。旧 checkout 中既有歌词不会迁移、回读、扫描、改写或删除。
 ```
 
 规则：

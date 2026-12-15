@@ -35,7 +35,7 @@ from .invariants import check_line as check_invariants
 from .thresholds import MIN_CORPUS_N, SINGLE_READING_SHARE
 from . import counters
 
-from .common import CORPUS, CURATED, TABLES as TABLE_DIR
+from .paths import CORPUS, TABLES as TABLE_DIR, curated_file
 
 
 @dataclass
@@ -90,12 +90,12 @@ def load_tables(force: bool = False) -> None:
     if cp.exists():
         TABLES.candidates = json.loads(cp.read_text(encoding="utf-8"))
 
-    gp = CURATED / "glossary_lyrics.json"
+    gp = curated_file("glossary_lyrics.json")
     if not gp.exists():
         raise RuntimeError(f"缺表：{gp}（人工词表）")
     GLOSSARY.update(json.loads(gp.read_text(encoding="utf-8")))
 
-    counters_path = CURATED / "counters.json"
+    counters_path = curated_file("counters.json")
     if not counters_path.exists():
         raise RuntimeError(f"缺表：{counters_path}（助数詞表）")
     counters.load_counters(json.loads(counters_path.read_text(encoding="utf-8")))

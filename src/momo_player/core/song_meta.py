@@ -7,11 +7,11 @@
 from __future__ import annotations
 
 
-from momo_yomi.paths import ROOT
+from momo_yomi.paths import CURATED
 
 from . import fsio as FS
 
-FILE = ROOT / "data" / "curated" / "song_meta.json"
+FILE = CURATED / "song_meta.json"
 LOCK = FILE.with_suffix(".lock")
 
 

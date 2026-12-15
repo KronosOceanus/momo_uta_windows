@@ -4,9 +4,12 @@
 > 分层与模块职责见 [架构文档](../architecture.md)。
 
 ```text
-本文路径相对 data 根：
-  开发：<repo>/data
-  打包：~/Library/Application Support/momo uta/data
+本文路径相对 state data 根（Windows）：
+  开发：%LOCALAPPDATA%\\momo uta dev\\data
+  打包：%LOCALAPPDATA%\\momo uta\\data
+  覆盖优先级：MOMO_STATE_HOME → MOMO_HOME → NIHONCO_HOME
+
+词表、语料、默认配置与评测输入相对 SOURCE_ROOT，不受状态根覆盖影响。开发启动时旧 checkout data 不迁移/回读/清理；路径契约见 [架构文档](../architecture.md#21-数据根目录)。
 ```
 
 ## 0. 一句话分类
@@ -106,7 +109,7 @@ data/cache/wave/<key>.<rate>.<step>.json
 
 `key` 由缓存格式版本、实际音源（`mix` 或 `vocals`）、规范化路径、文件身份与版本（含纳秒级修改时间），以及采样率和步长生成。缓存文件包含 `key` 和波形数据 `duration`、`step`、`audio_size`、`audio_mtime`、`peaks`。读取时校验键、源文件版本和峰值结构。生成时先写临时文件，提交阶段原子替换缓存。
 
-删除后，下次 GET 探测返回 `pending:true`，由 `waveform` job 重新解码。启动清理删除旧参数的缓存和超过 30 天的波形缓存。 [波形接口](http-api.md#15-apiwaveuid)
+删除后，下次 GET 探测返回 `pending:true`，由 `waveform` job 通过 Windows `momo-media` / Media Foundation 重新解码。启动清理删除旧参数缓存和超过 30 天的波形缓存。 [波形接口](http-api.md#15-apiwaveuid)
 
 ## 6. 曲库索引
 

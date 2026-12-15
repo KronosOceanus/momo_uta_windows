@@ -37,15 +37,27 @@ FetchContent_MakeAvailable(miniaudio nlohmann_json soundtouch)
 
 add_executable(momo-audio main.cpp)
 target_compile_features(momo-audio PRIVATE cxx_std_17)
-target_link_libraries(momo-audio PRIVATE miniaudio nlohmann_json::nlohmann_json SoundTouch)
+target_link_libraries(momo-audio PRIVATE miniaudio nlohmann_json::nlohmann_json SoundTouch
+    mfplat mfreadwrite mfuuid ole32 oleaut32 propsys)
+
+# One-shot Media Foundation decoder/probe helper; keep it separate from the live player.
+add_executable(momo-media "${PROJECT_SOURCE_DIR}/../momo-media-win/main.cpp")
+target_compile_features(momo-media PRIVATE cxx_std_17)
+target_link_libraries(momo-media PRIVATE miniaudio nlohmann_json::nlohmann_json
+    mfplat mfreadwrite mfuuid ole32 oleaut32 propsys)
+
 if(MSVC)
     target_compile_options(momo-audio PRIVATE /W4 /permissive- /EHsc)
+    target_compile_options(momo-media PRIVATE /W4 /permissive- /EHsc)
     target_sources(momo-audio PRIVATE "${PROJECT_SOURCE_DIR}/../../packaging/windows.manifest")
+    target_sources(momo-media PRIVATE "${PROJECT_SOURCE_DIR}/../../packaging/windows.manifest")
 endif()
-set(MOMO_AUDIO_OUTPUT_DIR "${PROJECT_SOURCE_DIR}/../../dist/native")
-set_target_properties(momo-audio PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MOMO_AUDIO_OUTPUT_DIR}")
+if(NOT DEFINED MOMO_AUDIO_OUTPUT_DIR)
+    set(MOMO_AUDIO_OUTPUT_DIR "${PROJECT_SOURCE_DIR}/../../dist/native")
+endif()
+set_target_properties(momo-audio momo-media PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${MOMO_AUDIO_OUTPUT_DIR}")
 foreach(config DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
-    set_target_properties(momo-audio PROPERTIES
+    set_target_properties(momo-audio momo-media PROPERTIES
         "RUNTIME_OUTPUT_DIRECTORY_${config}" "${MOMO_AUDIO_OUTPUT_DIR}"
     )
 endforeach()

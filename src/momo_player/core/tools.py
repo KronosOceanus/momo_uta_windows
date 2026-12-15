@@ -6,8 +6,6 @@ import os
 import shutil
 from pathlib import Path
 
-from momo_yomi.paths import BUNDLE
-
 
 def _candidate_names(name: str) -> list[str]:
     if os.name != "nt" or Path(name).suffix:
@@ -19,17 +17,12 @@ def _candidate_names(name: str) -> list[str]:
 def _candidates(name: str) -> list[Path]:
     names = _candidate_names(name)
     out: list[Path] = []
-    for filename in names:
-        bundle_bin = BUNDLE / "bin" / filename
-        if bundle_bin.parent.is_dir():
-            out.append(bundle_bin)
     if os.name == "nt":
         local = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
         out.extend(root / filename for root in (
             local / "Microsoft" / "WinGet" / "Links",
             Path.home() / "scoop" / "shims",
             Path("C:/ProgramData/chocolatey/bin"),
-            Path("C:/ffmpeg/bin"),
         ) for filename in names)
     else:
         for filename in names:
@@ -56,7 +49,13 @@ def _is_executable(path: Path) -> bool:
 
 
 def find_tool(name: str, env: str | None = None) -> str | None:
-    """返回可执行工具路径；env 指定的路径优先。"""
+    """Find a tool; FFmpeg is a strict, explicit external-only exception."""
+    if name.casefold() == "ffmpeg":
+        from .media import MediaError, ffmpeg_path
+        try:
+            return ffmpeg_path()
+        except MediaError:
+            return None
     if env:
         value = os.environ.get(env)
         if value:
@@ -84,7 +83,8 @@ def demucs_available() -> bool:
 
 def missing_tools() -> list[str]:
     missing = []
-    if not find_tool("ffmpeg", "MOMO_FFMPEG"):
+    if os.environ.get("MOMO_MEDIA_BACKEND", "native").strip().lower() in {"auto", "ffmpeg"} \
+            and not find_tool("ffmpeg", "MOMO_FFMPEG"):
         missing.append("ffmpeg")
     if not demucs_available():
         missing.append("demucs")

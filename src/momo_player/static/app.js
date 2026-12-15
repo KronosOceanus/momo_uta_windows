@@ -67,6 +67,7 @@ const libraryView = createLibraryView({
 });
 const vocals = createVocals({
   autoStart: config.vocals?.auto_start,
+  modelPrefetch: config.vocals?.model_prefetch,
   waitTimeoutMs: (Number(config.vocals?.queue_timeout_s ?? 600)
     + Number(config.vocals?.run_timeout_s ?? 600) + 5) * 1000,
   viewedSong: () => lyrics.song(), viewMode: () => lyrics.mode(),

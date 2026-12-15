@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import array
+import importlib.util
 import math
 import os
 import shutil
@@ -25,9 +26,10 @@ from queue import Queue
 from momo_yomi.config import VC
 from . import diag
 from . import fsio as FS
+from . import media as MEDIA
 from . import tools as TOOLS
 from .platform_win import console as WIN_CONSOLE
-from momo_yomi.paths import BUNDLE, CACHE, VOCALS
+from momo_yomi.paths import CACHE, VOCALS
 
 TMP_ROOT = VOCALS.parent / "tmp" / "vocals"
 MODEL = VC["model"]
@@ -64,6 +66,148 @@ class Ticket:
 
 _queue: Queue[tuple[Ticket, str]] = Queue()
 _states: dict[str, Ticket] = {}
+
+# Demucs 4.1 can use the Hugging Face checkpoint cache and the legacy Torch
+# checkpoint cache. Prefetch only downloads cache files; it must not import
+# torch or construct a separation model on the UI startup path.
+_MODEL_REPO = "adefossez/HTDemucs"
+_MODEL_FILES = ("htdemucs.yaml", "955717e8.safetensors")
+_MODEL_TORCH_FILES = ("955717e8-8726e21a.th",)
+_MODEL_LOCK = threading.RLock()
+_MODEL_STATUS: dict[str, object] = {"state": "idle", "error": None, "updated": time.time()}
+_MODEL_EVENT = threading.Event()
+_MODEL_EVENT.set()
+_MODEL_THREAD: threading.Thread | None = None
+
+
+def _model_cache_paths() -> tuple[Path, Path, Path]:
+    torch_home = CACHE / "torch"
+    hf_home = CACHE / "huggingface"
+    return torch_home, hf_home, hf_home / "hub"
+
+
+def _model_env(base: dict | None = None) -> dict:
+    torch_home, hf_home, hf_hub_cache = _model_cache_paths()
+    env = dict(os.environ if base is None else base)
+    torch_home.mkdir(parents=True, exist_ok=True)
+    hf_hub_cache.mkdir(parents=True, exist_ok=True)
+    env["TORCH_HOME"] = str(torch_home)
+    env["HF_HOME"] = str(hf_home)
+    env["HF_HUB_CACHE"] = str(hf_hub_cache)
+    endpoint = VC.get("hf_endpoint")
+    if endpoint:
+        env.setdefault("HF_ENDPOINT", str(endpoint))
+    return env
+
+
+def _model_prefetch_supported() -> bool:
+    if MODEL != "htdemucs":
+        return False
+    try:
+        return importlib.util.find_spec("demucs") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def _model_cached() -> bool:
+    """Check known model caches without importing torch/demucs."""
+    _, _, hf_hub_cache = _model_cache_paths()
+    try:
+        from huggingface_hub import try_to_load_from_cache
+        if all(
+            isinstance(path, str) and Path(path).is_file()
+            for filename in _MODEL_FILES
+            for path in (try_to_load_from_cache(
+                _MODEL_REPO, filename, cache_dir=str(hf_hub_cache)),)
+        ):
+            return True
+    except Exception:
+        pass
+    torch_home, _, _ = _model_cache_paths()
+    checkpoints = torch_home / "hub" / "checkpoints"
+    return any((checkpoints / filename).is_file() for filename in _MODEL_TORCH_FILES)
+
+
+def _download_model() -> None:
+    _, _, hf_hub_cache = _model_cache_paths()
+    env = _model_env()
+    os.environ.update({key: env[key] for key in ("HF_HOME", "HF_HUB_CACHE", "HF_ENDPOINT")
+                       if key in env})
+    from huggingface_hub import hf_hub_download
+    for filename in _MODEL_FILES:
+        hf_hub_download(repo_id=_MODEL_REPO, filename=filename,
+                        cache_dir=str(hf_hub_cache))
+
+
+def _model_set_state(state: str, *, error: str | None = None) -> None:
+    with _MODEL_LOCK:
+        _MODEL_STATUS.update(state=state, error=error[:300] if error else None,
+                             updated=time.time())
+
+
+def _model_mark_ready_after_use() -> None:
+    """A successful Demucs run proves the model is usable after a failed prefetch."""
+    with _MODEL_LOCK:
+        if _MODEL_STATUS.get("state") != "unavailable":
+            _MODEL_STATUS.update(state="ready", error=None, updated=time.time())
+
+
+def _run_model_prefetch() -> None:
+    try:
+        _model_env()
+        if _model_cached():
+            _model_set_state("ready")
+            return
+        _model_set_state("downloading")
+        _download_model()
+        _model_set_state("ready")
+    except Exception as exc:
+        diag.log("vocals.model", f"prefetch failed: {exc}")
+        _model_set_state("failed", error=str(exc))
+    finally:
+        _MODEL_EVENT.set()
+
+
+def model_prefetch_status() -> dict:
+    """Return the model preparation state for the startup status UI."""
+    with _MODEL_LOCK:
+        return dict(_MODEL_STATUS)
+
+
+def start_model_prefetch() -> dict:
+    """Start one background model download after startup; never block the UI."""
+    global _MODEL_THREAD
+    if not _model_prefetch_supported():
+        _model_set_state("unavailable")
+        _MODEL_EVENT.set()
+        return model_prefetch_status()
+    with _MODEL_LOCK:
+        if _MODEL_STATUS.get("state") in ("checking", "downloading", "ready", "unavailable"):
+            return dict(_MODEL_STATUS)
+        if _MODEL_THREAD is not None and _MODEL_THREAD.is_alive():
+            return dict(_MODEL_STATUS)
+        _MODEL_STATUS.update(state="checking", error=None, updated=time.time())
+        _MODEL_EVENT.clear()
+        _MODEL_THREAD = threading.Thread(target=_run_model_prefetch, daemon=True,
+                                         name="vocals-model-prefetch")
+        _MODEL_THREAD.start()
+        return dict(_MODEL_STATUS)
+
+
+def wait_model_prefetch(*, cancel_requested=lambda: False,
+                        timeout: float | None = None) -> None:
+    """Wait for shared prefetch, bounded by the vocals run budget."""
+    event = _MODEL_EVENT
+    deadline = time.monotonic() + (float(VC["run_timeout_s"]) if timeout is None else max(0, timeout))
+    while not event.is_set():
+        if cancel_requested():
+            raise Cancelled()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise SeparationTimeout("等待人声模型准备超时")
+        event.wait(min(0.1, remaining))
+    if cancel_requested():
+        raise Cancelled()
 
 
 def paths(uid: str) -> tuple[Path, Path, Path]:
@@ -336,8 +480,19 @@ def _run_process(cmd: list[str], *, timeout: float, env: dict | None = None,
 
 
 def _bundled_model_repo_args() -> list[str]:
-    repo = BUNDLE / "models" / "htdemucs"
-    return ["--repo", str(repo)] if repo.is_dir() else []
+    """W-04 no longer uses a checkpoint repository bundled in the package."""
+    return []
+
+
+def _raise_media_error(error: MEDIA.MediaError) -> None:
+    if error.code == "cancelled":
+        raise Cancelled() from error
+    if error.code == "timeout":
+        raise SeparationTimeout(str(error)) from error
+    detail = f"原生媒体处理失败：{error}"
+    if error.diagnostic:
+        detail += f" ({error.diagnostic})"
+    raise RuntimeError(detail) from error
 
 
 def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
@@ -350,17 +505,29 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
     tmp.mkdir(parents=True, exist_ok=True)
     d.mkdir(parents=True, exist_ok=True)
     try:
-        ffmpeg = TOOLS.find_tool("ffmpeg", "MOMO_FFMPEG")
-        if not ffmpeg:
-            raise RuntimeError("未找到 ffmpeg，请安装或设置 MOMO_FFMPEG")
-        env = dict(os.environ)
-        env.setdefault("HF_ENDPOINT", VC["hf_endpoint"])
-        torch_home = CACHE / "torch"
-        torch_home.mkdir(parents=True, exist_ok=True)
-        env["TORCH_HOME"] = str(torch_home)
+        env = _model_env()
+        media_timeout = float(VC["run_timeout_s"])
+        canceled = lambda: _is_canceled(uid, ticket)
+        try:
+            MEDIA.probe(audio, timeout=media_timeout, cancel_requested=canceled)
+        except MEDIA.MediaError as error:
+            _raise_media_error(error)
+        if canceled():
+            raise Cancelled()
+
+        demucs_input = tmp / "demucs-input.wav"
+        try:
+            MEDIA.to_wav(audio, demucs_input, rate=44_100, channels=2,
+                         timeout=media_timeout, cancel_requested=canceled)
+        except MEDIA.MediaError as error:
+            _raise_media_error(error)
+        if canceled():
+            raise Cancelled()
+
+        wait_model_prefetch(cancel_requested=canceled)
         model_repo_args = _bundled_model_repo_args()
         cmd = _demucs_cmd() + ["--two-stems=vocals", "-n", MODEL, "-o", str(tmp),
-                               *model_repo_args, audio]
+                               *model_repo_args, str(demucs_input)]
         r = _run_process(cmd, env=env, timeout=float(VC["run_timeout_s"]),
                          timeout_message="人声分离执行超时", uid=uid, ticket=ticket,
                          low_priority=True)
@@ -368,6 +535,7 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
             raise Cancelled()
         if r.returncode != 0:
             raise RuntimeError((r.stderr or r.stdout or "demucs 失败")[-400:])
+        _model_mark_ready_after_use()
         src = next(tmp.rglob("vocals.wav"), None) or next(tmp.rglob("vocals.*"), None)
         if not src:
             raise RuntimeError("demucs 没有产出 vocals 文件")
@@ -375,13 +543,14 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
         if _is_canceled(uid, ticket):
             raise Cancelled()
         staged_wav = tmp / "vocals-16k.wav"
-        r = _run_process([ffmpeg, "-y", "-v", "quiet", "-i", str(src),
-                          "-ac", "1", "-ar", str(SAMPLE_RATE), str(staged_wav)],
-                         timeout=float(VC["run_timeout_s"]),
-                         timeout_message="人声分离转码超时", uid=uid, ticket=ticket)
+        try:
+            MEDIA.to_wav(src, staged_wav, rate=SAMPLE_RATE, channels=1,
+                         timeout=media_timeout, cancel_requested=canceled)
+        except MEDIA.MediaError as error:
+            _raise_media_error(error)
         if _is_canceled(uid, ticket):
             raise Cancelled()
-        if r.returncode != 0 or not staged_wav.is_file():
+        if not staged_wav.is_file():
             raise RuntimeError("转 16k 单声道失败")
 
         if _is_canceled(uid, ticket):

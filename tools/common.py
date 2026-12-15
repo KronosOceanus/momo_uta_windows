@@ -5,10 +5,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from momo_yomi.common import (  # noqa: E402
     Annotator, DEFAULT_CMD, EVAL, GOLD, REPORTS, ROOT,
-    load_gold, normalize, run_all, segments_of,
-)
-from momo_yomi.paths import (  # noqa: E402
     CACHE, CORPUS, CURATED, DATA, SOURCES, TABLES, TOOLS,
+    load_gold, normalize, run_all, segments_of,
 )
 
 __all__ = [
