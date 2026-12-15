@@ -19,12 +19,15 @@
 ```text
 W-09/W-10/W-13/W-14/W-15 专项通过：66 passed
 历史完整 Windows Python 全量：Ran 702 tests，OK（skipped=25；677 项未跳过）
-本轮新增测试后：Ran 704 tests，OK（skipped=32）；MOMO_MEDIA 指向不存在路径，native helper 集成项刻意跳过
-Node 全量测试：221 passed，0 failed（修复 classList 测试替身后）
-本地 CMake/MSVC：PATH 中不可用，native helper 改动尚未重建验证
+本轮完整 Windows Python 全量：Ran 707 tests，OK（skipped=26；其中新增的声卡 FLAC 播放测试因未启用硬件集成而跳过）
+Node 全量测试：221 passed，0 failed
+CMake/MSVC：使用 VS Build Tools CMake 和本地依赖缓存编译两种 native helper 成功
+FLAC 矩阵：0.25、0.5、0.8、1.0、1.5、2.7 秒均精确 probe 通过；媒体格式矩阵 3 项通过
+full PyInstaller：隔离构建成功，torch/lib DLL 已确认进入 _internal/torch/lib/
+尚未执行：真实设备播放/seek opt-in 测试、远端 full-validation 工作流和 frozen 离线分离 smoke
 ```
 
-媒体矩阵中的旧版 `momo-media.exe` 仍报告 FLAC `decode_failed`。源码已加入按解码帧数兜底，并扩充了时长回归断言；但本机没有 CMake/MSVC，尚未重建 helper，故该修复仍待 Windows CI/发版机编译和实测，不能标为验证完成。
+旧版 helper 的 FLAC `decode_failed` 已由本机新编译 helper 的回归验证覆盖：短/非整秒时长矩阵通过。仍未启用真实声卡测试，因此播放器 load/play/seek 的设备级端到端行为不能仅凭 helper 编译和协议测试宣称验收完成。
 
 ## 本地无法完成
 
