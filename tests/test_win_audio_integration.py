@@ -125,6 +125,27 @@ class TestWindowsAudioPlayback(unittest.TestCase):
             finally:
                 audio._stop()
 
+    def test_flac_duration_and_seek_bounds_use_decoded_frames(self):
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("requires ffmpeg on PATH")
+        with tempfile.TemporaryDirectory(prefix="桃歌FLAC-") as directory:
+            path = os.path.join(directory, "fractional-duration.flac")
+            generated = subprocess.run(
+                [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=440:sample_rate=44100:duration=2.7", "-c:a", "flac", path],
+                capture_output=True, text=True, check=False)
+            self.assertEqual(generated.returncode, 0, generated.stderr)
+            try:
+                with patch.object(audio.LIB, "resolve", return_value={"file": path}):
+                    loaded = audio.action({"action": "load", "src": "/audio/flac-test"})
+                    self.assertTrue(loaded["engine"])
+                    self.assertAlmostEqual(loaded["duration"], 2.7, delta=2 / 44100)
+                    seeked = audio.action({"action": "seek", "seconds": 2.65})
+                    self.assertAlmostEqual(seeked["current"], 2.65, delta=0.02)
+            finally:
+                audio._stop()
+
     def test_native_mf_loads_m4a_aac_and_ogg(self):
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
