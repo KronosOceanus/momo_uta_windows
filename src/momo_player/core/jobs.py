@@ -12,6 +12,7 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from typing import Literal, TypedDict, cast
 
 from momo_yomi.config import JOB
 
@@ -38,6 +39,23 @@ class JobError(RuntimeError):
         self.result = result
 
 
+JobState = Literal["queued", "running", "canceling", "done", "failed", "canceled"]
+
+
+class JobSnapshot(TypedDict):
+    id: str
+    kind: str
+    key: str
+    state: JobState
+    stage: str
+    error: str | None
+    error_code: str | None
+    result: object | None
+    since: float
+    updated: float
+    committing: bool
+
+
 _ACTIVE = ("queued", "running", "canceling")
 _TERMINAL = ("done", "failed", "canceled")
 
@@ -56,17 +74,17 @@ def _finish_locked(job, *, result=None, error=None):
     return state
 
 
-def _copy(job: dict) -> dict:
-    return {k: v for k, v in job.items() if not k.startswith("_")}
+def _copy(job: dict) -> JobSnapshot:
+    return cast(JobSnapshot, {k: v for k, v in job.items() if not k.startswith("_")})
 
 
-def get(job_id: str) -> dict | None:
+def get(job_id: str) -> JobSnapshot | None:
     with _lock:
         job = _jobs.get(job_id)
         return _copy(job) if job else None
 
 
-def wait(job_id: str, timeout: float, *, committing_ok=False) -> dict | None:
+def wait(job_id: str, timeout: float, *, committing_ok=False) -> JobSnapshot | None:
     """仅供旧同步接口等待同一任务，不创建额外执行器。"""
     with _finished:
         job = _jobs.get(job_id)

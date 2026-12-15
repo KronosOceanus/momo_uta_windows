@@ -81,10 +81,13 @@ tests/test_media_contract.py（随方案 01）
 
 不新增 CI 步骤或 mypy/pyright 依赖，测试随现有 `make test` 等价命令运行。契约测试能捕捉字段/字面值变更，但不检查调用点的静态类型正确性。
 
-## 4. 验收
+## 5. 当前实现与验证
 
-```text
-□ 现有测试全绿，JSON 字段不变
-□ `JobSnapshot` 与 `ProbeResult` 都有明确结构定义；现有 JSON 字段不变
-□ 契约测试在字段增删或状态字面值变化时失败
-```
+已完成：
+
+- `core/jobs.py` 增加 `JobState`、`JobSnapshot`，并为 `_copy()`、`get()`、`wait()` 标注公开快照类型。
+- `core/media.py` 已保留 `ProbeResult(TypedDict)`，其字段与原生 helper JSON 契约不变。
+- `tests/test_job_contract.py` 验证状态字面值、快照必需字段、私有控制键过滤和 ProbeResult 字段。
+- jobs/media/contract 定向测试：`25 passed`。
+
+边界：本项目不引入 mypy/pyright；轻量测试只能验证运行时形状和注解存在，不能替代完整静态类型检查。
