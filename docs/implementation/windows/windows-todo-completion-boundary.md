@@ -19,7 +19,7 @@
 ```text
 W-09/W-10/W-13/W-14/W-15 专项通过：66 passed
 历史完整 Windows Python 全量：Ran 702 tests，OK（skipped=25；677 项未跳过）
-本轮完整 Windows Python 全量：Ran 707 tests，OK（skipped=26；其中新增的声卡 FLAC 播放测试因未启用硬件集成而跳过）
+本轮完整 Windows Python 全量：Ran 709 tests，OK（skipped=26；其中新增的声卡 FLAC 播放测试因未启用硬件集成而跳过）
 Node 全量测试：221 passed，0 failed
 CMake/MSVC：使用 VS Build Tools CMake 和本地依赖缓存编译两种 native helper 成功
 FLAC 矩阵：0.25、0.5、0.8、1.0、1.5、2.7 秒均精确 probe 通过；媒体格式矩阵 3 项通过
@@ -27,7 +27,7 @@ full PyInstaller：隔离构建成功，torch/lib DLL 已确认进入 _internal/
 尚未执行：真实设备播放/seek opt-in 测试、远端 full-validation 工作流和 frozen 离线分离 smoke
 ```
 
-旧版 helper 的 FLAC `decode_failed` 已由本机新编译 helper 的回归验证覆盖：短/非整秒时长矩阵通过。仍未启用真实声卡测试，因此播放器 load/play/seek 的设备级端到端行为不能仅凭 helper 编译和协议测试宣称验收完成。
+FLAC 时长优先走 STREAMINFO、未知总采样数回退计帧；本机新编译 helper 的短/非整秒和 1 小时 probe/player load+seek 测试均通过。真实声卡播放/seek 测试仍未启用，设备级端到端行为尚未验收。
 
 ## 本地无法完成
 

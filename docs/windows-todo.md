@@ -35,7 +35,7 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 | **P2** | W-11 本机无 cmake / 编译链时的重打包路径 | macOS 本地输出与 CI 分工明确 | 已恢复显式 `packaging/build.ps1 -SkipNative`：仅接受 `dist/native/momo-audio.exe` 与 `momo-media.exe` 预构建 helper，缺任一文件即拒绝；实际 clean package run 与 helper hash policy 仍需 release machine 验证 | [13-15](implementation/windows/windows-13-15-audit.md) |
 
 | **P0** | W-16 推送前回归阻断项 | CI Node 测试、full-validation hot-cache、原生媒体测试执行顺序 | Node 221/221 通过；full-validation 已准备 hot-cache 并改用 `--cache`；thin job 已在测试前构建 native helpers。helper 本机重编成功，媒体/FLAC 矩阵通过；GitHub Actions full-validation 尚未实际运行 | [16](implementation/windows/windows-16-prepush-findings.md) |
-| **P1** | W-17 Media Foundation FLAC 时长精度 | probe 与播放时长须能从解码帧数兜底 | 已新增 probe 解码帧计数与播放 helper 的 FLAC 精确长度/重新定位；MSVC 编译成功，0.25/0.5/0.8/1.0/1.5/2.7 秒 probe 时长回归全部通过。真实设备播放/seek opt-in 测试尚未执行 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P1** | W-17 Media Foundation FLAC 时长精度/长文件性能 | probe 与播放器时长优先从 FLAC STREAMINFO 读取总采样数；未知时回退解码计帧 | 已实现并通过 MSVC 重编；短/非整秒、未知总采样数回退、1 小时 probe 与 no-device player load/近尾 seek 均通过，长文件命令耗时低于 2 秒预算。真实声卡播放/seek opt-in 测试尚未执行 | [16](implementation/windows/windows-16-prepush-findings.md) |
 | **P2** | W-18 Windows 工具与文档一致性 | launcher 编码、过期 skip、包内 Torch DLL、验证数字 | `run-source.ps1` 已加 UTF-8 BOM；skip 原因已更正；Torch DLL 已传入 PyInstaller Analysis；隔离 full 构建成功并确认 11 个 DLL 入包；模型权重门禁已修正对 `torchaudio/models/*.py` 的误拒；Python/Node 记录已校正。正式 frozen smoke 仍待验证 | [16](implementation/windows/windows-16-prepush-findings.md) |
 
 ## 2. 建议顺序
@@ -58,7 +58,7 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 
 ## 5. 本轮 Windows TODO 停止边界
 
-本轮既有实现/审计复跑完整 Python suite：`Ran 702 tests; OK (skipped=25)`（677 项未跳过）。后续复核又发现 W-16/W-17/W-18 阻断项，已记录并按顺序修复；Node 测试现为 221/221 通过。当前 native helper 因本机 PATH 中无 CMake/编译器而无法重建，FLAC duration C++ 改动尚待目标构建机验证。W-01/W-03/W-04/W-05/W-07/W-08/W-11/W-12 的冷缓存、frozen 包、目标系统、远端发布和无 CMake 重打包事项仍按 [completion boundary](implementation/windows/windows-todo-completion-boundary.md) 中的限制处理，不把它们误报为正式发布验收。
+本轮完成 W-16/W-17/W-18 修复后，完整 Python suite：`Ran 709 tests; OK (skipped=26)`；Node 测试 221/221 通过。Windows native helper 已通过 VS Build Tools 随附 CMake/MSVC 重建；FLAC 时长优先读取 STREAMINFO，总采样数未知时才回退解码计帧。短时长/未知样本数回退，以及 1 小时 probe 与 no-device player load/近尾 seek 回归均通过，低于 2 秒命令预算。真实声卡测试、GitHub Actions full-validation 仍未执行。W-01/W-03/W-04/W-05/W-07/W-08/W-11/W-12 的冷缓存、frozen 包、目标系统、远端发布和无 CMake 重打包事项仍按 [completion boundary](implementation/windows/windows-todo-completion-boundary.md) 中的限制处理，不把它们误报为正式发布验收。
 
 ## 6. 相关历史与完成证据
 

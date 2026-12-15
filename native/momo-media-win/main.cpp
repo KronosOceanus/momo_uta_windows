@@ -11,6 +11,7 @@
 #include <wrl/client.h>
 #include <miniaudio.h>
 #include <nlohmann/json.hpp>
+#include "../common/flac_streaminfo.h"
 
 #include <algorithm>
 #include <cmath>
@@ -397,7 +398,12 @@ void run_probe(const Options& options) {
     source.request_pcm();
     const auto& info = source.info();
     double duration = info.duration;
-    if (source.is_flac()) duration = source.measure_duration();
+    if (source.is_flac()) {
+        const auto stream_info = flac_streaminfo::read(options.input);
+        duration = stream_info
+            ? static_cast<double>(stream_info->total_samples) / stream_info->sample_rate
+            : source.measure_duration();
+    }
     if (!std::isfinite(duration) || duration <= 0 || info.rate == 0 || info.channels == 0)
         throw Failure{ErrorCode::decode_failed};
     const std::string line = Json{{"duration", duration}, {"sampleRate", info.rate},

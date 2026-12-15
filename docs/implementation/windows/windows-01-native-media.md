@@ -63,7 +63,7 @@ probe：{"duration": 秒, "sampleRate": float, "channels": int}
 
 ```text
 主解码器  Media Foundation：IMFSourceReader（同步 ReadSample）
-          本机 MP3 / AAC / M4A / OGG/Vorbis / OGG/Opus / PCM stereo / PCM 5.1 夹具已过 probe + PCM/WAV；FLAC 仍 `decode_failed`，MP4/MOV、ALAC 和更广 OS/codec 组合待验证
+          本机 MP3 / AAC / M4A / OGG/Vorbis / OGG/Opus / PCM stereo / PCM 5.1 夹具已过 probe + PCM/WAV；FLAC STREAMINFO 时长读取、未知样本数回退及 1 小时 probe/播放器 load+seek 均已验证；MP4/MOV、ALAC 和更广 OS/codec 组合待验证
 格式兜底  miniaudio decoder 未在本阶段接入；不将其列为已支持格式
 采样/声道转换  miniaudio `ma_data_converter` 流式转换；需继续用多声道、重采样及回归样本验证质量
 尚未承诺  WMA / APE / DSD / 部分 MKV 音轨，以及不同 Windows build/profile 的普遍兼容性
@@ -74,7 +74,7 @@ probe：{"duration": 秒, "sampleRate": float, "channels": int}
 要点：
 
 - `MFStartup(MF_VERSION)` / `MFShutdown`，宽字符路径交给 `MFCreateSourceReaderFromURL`；程序带 `longPathAware` manifest，长路径行为仍需在目标系统实测。
-- Media Foundation 输出源采样率/声道数的交错 16-bit PCM；`probe` 也调用 `request_pcm()` 验证 MF 能否协商该 PCM 输出，随后仍不读取/验证全量 sample；miniaudio `ma_data_converter` 按请求的 `--rate/--channels` 分块转换并写 `s16le` / PCM WAV。成功 probe 不替代全量解码。
+- Media Foundation 输出源采样率/声道数的交错 16-bit PCM；普通格式的 `probe` 调用 `request_pcm()` 验证 MF 能否协商该 PCM 输出，随后不读取/验证全量 sample。FLAC probe 时长优先读取 STREAMINFO 的总采样数与采样率，不全量解码；仅 STREAMINFO 缺失/未知时才解码计帧兜底。`miniaudio ma_data_converter` 按请求的 `--rate/--channels` 分块转换并写 `s16le` / PCM WAV。成功 probe 不替代全量解码。
 - 取消由 Python 侧 Windows Job Object 终止整个子进程树；PCM 消费者关闭时 helper 返回 `consumer_closed`。Python 为每次 WAV 转码分配唯一 staging 名称，helper 在同目录临时写入并原子发布到 staging，Python 再以不覆盖方式发布最终目标，并清理由该 staging 独占的 helper 临时件。
 - 资源：按样本块读取，不把整首源音频放进内存。
 
@@ -164,7 +164,7 @@ Windows workflow 已移除 FFmpeg archive cache，并在 thin/full jobs 中固�
 
 | 文件 | 当前状态 | 动作/后续工作 |
 |---|---|---|
-| `native/momo-media-win/`（新） | 已新增 | C++17 / CMake；实现 `pcm`、`wav`、`probe`；本机常见格式矩阵已测，FLAC 返回 `decode_failed`（见验证记录） |
+| `native/momo-media-win/`（新） | 已新增 | C++17 / CMake；实现 `pcm`、`wav`、`probe`；本机常见格式矩阵已测；FLAC 时长以 STREAMINFO 快速计算、未知样本数回退及 1 小时性能回归均通过 |
 | `src/momo_player/core/media.py`（新） | native/auto/ffmpeg backend 选择与安全 external fallback 已实现 |
 | `src/momo_player/core/waveform.py` | 已改接 | 通过 `MEDIA.start_pcm` 解码；cache/并发/取消/超时/输入版本校验保持 |
 | `src/momo_player/core/vocals.py` | 已改接媒体段 | probe、标准 WAV 输入和单声道输出用 MEDIA；Demucs 命令/任务队列保留 |
@@ -200,11 +200,11 @@ Windows workflow 已移除 FFmpeg archive cache，并在 thin/full jobs 中固�
   ☑ W-02：真实设备播放 WAV pause/resume/seek/end、SoundTouch transform/loop、中文长路径、M4A/AAC/OGG load 与长 AAC seek/loop
   ☑ PCM WAV fixture：probe、完整 PCM/WAV 解码、Unicode 路径、长路径 waveform/cache smoke 与 vocals 转换管线
   ☑ 本机 Windows build 夹具矩阵：MP3、raw AAC/ADTS、M4A/AAC、OGG/Vorbis、OGG/Opus、48 kHz PCM stereo、48 kHz PCM 5.1 均完成 probe + PCM + WAV 转换
-  ⚠ 本机 FLAC fixture 在 probe 阶段返回 `decode_failed`（未携带 diagnostic）；暂不能确认是系统缺少 decoder 还是其他 MF 失败，不宣称支持，也不把它改映射为 `unsupported_format`
+  ☑ FLAC STREAMINFO 时长读取、未知总采样数回退通过；1 小时 FLAC probe 与 no-device player load/近尾 seek 均低于 2 秒命令预算
   ☑ 空文件/极短截断 MP3 返回 `decode_failed`；只有视频流的 MP4 返回 `no_audio_track`
   ☑ 本机 thin clean package + release tree/ZIP gate 通过（无随包 FFmpeg binary/DLL）
   ☑ 本机 Media Foundation matrix：MP3、AAC/M4A、raw AAC、OGG/Vorbis、OGG/Opus、WAV stereo/5.1 均 probe + PCM + WAV 转换通过
-  ⚠ 本机 FLAC probe 返回 `decode_failed`；未确认 decoder availability，不声明支持、不作为 `unsupported_format` 回退
+  ☑ FLAC STREAMINFO 快速时长路径及未知总采样数回退已在本机重建后验证；真实声卡播放、用户样本与其他 Windows build 仍待验收
   ☑ malformed matrix：空/截断 MP3 `decode_failed`，video-only MP4 `no_audio_track`，未误报 `unsupported_format`
   □ clean full package tree/ZIP gate、真实用户音源与其他 Windows build 仍待验证
   ☑ thin/full clean package tree/ZIP checker 通过（x64, Windows 11 build 26300）
@@ -242,7 +242,7 @@ Windows workflow 已移除 FFmpeg archive cache，并在 thin/full jobs 中固�
 目标格式不是无条件支持承诺。验收记录需含 Windows 版本/build、架构、容器、实际 codec/profile、helper 版本、probe 与真实转换结果；`probe` 仅用于诊断/预检，成功不替代 PCM/WAV 全量解码。
 
 ```text
-自动化正向：WAV 44.1k stereo、WAV 48k mono、MP3、AAC/M4A、FLAC（目标 OS 上确认）、OGG/Vorbis
+自动化正向：WAV 44.1k stereo、WAV 48k mono、MP3、AAC/M4A、FLAC（本机已验证，其他目标 OS/profile 单独确认）、OGG/Vorbis
 条件/手动：AAC/M4A 多音轨、MP4/MOV 音轨、96k、5.1、超长音频
 负向：空文件、截断 MP3、损坏 M4A、无音轨、未知 codec、只读输入、输出不可写、磁盘不足
 路径/生命周期：中文与空格路径、长路径/UNC、输入处理中被替换、取消、超时、重复重试与临时文件清理

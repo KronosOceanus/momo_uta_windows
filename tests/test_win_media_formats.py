@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 import wave
 from pathlib import Path
@@ -102,6 +103,45 @@ class TestWindowsMediaFormatMatrix(unittest.TestCase):
                     self.assertEqual(probe.returncode, 0, probe.stderr)
                     details = json.loads(probe.stdout.decode("utf-8"))
                     self.assertAlmostEqual(details["duration"], seconds, delta=2 / 44100)
+
+    def test_hour_long_flac_probe_uses_streaminfo_without_full_decode(self):
+        encoder = shutil.which("ffmpeg")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "one-hour.flac"
+            encoded = subprocess.run(
+                [encoder, "-y", "-v", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=440:sample_rate=44100:duration=3600", "-c:a", "flac", str(source)],
+                capture_output=True, timeout=60)
+            self.assertEqual(encoded.returncode, 0, encoded.stderr)
+            started = time.perf_counter()
+            probe = subprocess.run([media.media_path(), "probe", "--input", str(source)],
+                                   capture_output=True, timeout=10)
+            elapsed = time.perf_counter() - started
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            details = json.loads(probe.stdout.decode("utf-8"))
+            self.assertAlmostEqual(details["duration"], 3600.0, delta=1 / 44100)
+            self.assertLess(elapsed, 2.0, f"one-hour FLAC probe took {elapsed:.3f}s")
+
+    def test_flac_unknown_streaminfo_sample_count_falls_back_to_decode(self):
+        encoder = shutil.which("ffmpeg")
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "unknown-total-samples.flac"
+            encoded = subprocess.run(
+                [encoder, "-y", "-v", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=440:sample_rate=44100:duration=0.8", "-c:a", "flac", str(source)],
+                capture_output=True, timeout=30)
+            self.assertEqual(encoded.returncode, 0, encoded.stderr)
+            payload = bytearray(source.read_bytes())
+            self.assertEqual(payload[:4], b"fLaC")
+            self.assertGreaterEqual(len(payload), 26)
+            payload[21] &= 0xF0
+            payload[22:26] = bytes(4)
+            source.write_bytes(payload)
+            probe = subprocess.run([media.media_path(), "probe", "--input", str(source)],
+                                   capture_output=True, timeout=10)
+            self.assertEqual(probe.returncode, 0, probe.stderr)
+            details = json.loads(probe.stdout.decode("utf-8"))
+            self.assertAlmostEqual(details["duration"], 0.8, delta=2 / 44100)
 
     def test_damaged_and_no_audio_inputs_are_not_misreported_unsupported(self):
         encoder = shutil.which("ffmpeg")

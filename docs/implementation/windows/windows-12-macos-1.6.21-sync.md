@@ -11,7 +11,7 @@
 
 macOS 1.6.19 已把 `momo-media` 作为 native `probe / pcm / wav` helper，默认 `MOMO_MEDIA_BACKEND=native`，`auto` 只在 native 明确 `unsupported_format` 且存在包外显式 FFmpeg 时回退。thin/full 不再随包 FFmpeg；full 仍带 Demucs/PyTorch 代码，但 checkpoint 改为运行时缓存。波形和 vocals 都通过 native media facade，Demucs 输入先变成标准 WAV，避免 Demucs 隐式寻找 FFmpeg。
 
-Windows 的 W-01/W-02/W-03/W-05 已有等价实现，并且使用 Media Foundation 而非 AVFoundation；本机 Windows 11 x64 的 clean thin/full package gate、native 矩阵、无 FFmpeg waveform/player/Demucs smoke 已通过。FLAC 在当前机器仍为 `decode_failed`，不能外推为支持。
+Windows 的 W-01/W-02/W-03/W-05 已有等价实现，并且使用 Media Foundation 而非 AVFoundation；本机 Windows 11 x64 的 clean thin/full package gate、native 矩阵、无 FFmpeg waveform/player/Demucs smoke 已通过。FLAC 时长已改为优先读取 STREAMINFO，未知采样数时回退解码计帧；短时长矩阵已通过，长文件性能回归待补，不能外推到其他系统/codec profile。
 
 ### 1.2 人声模型由“随包权重”改为启动后预取
 
@@ -30,7 +30,7 @@ macOS 当前 `paths.py` 将不可变资源和可写状态拆成两根：
 
 Windows 当前已实现独立 `SOURCE_ROOT / SOURCE_DATA` 与 `STATE_ROOT / STATE_DATA`：开发状态默认 `%LOCALAPPDATA%\\momo uta dev`，frozen 默认 `%LOCALAPPDATA%\\momo uta`；`MOMO_STATE_HOME` → `MOMO_HOME` → `NIHONCO_HOME` → 模式默认值；`ROOT/DATA` 兼容别名指向状态根。tables、corpus、config defaults、eval 固定资源根，运行状态写入 `STATE_DATA`。启动只 seed 缺失的默认 curated 字典；checkout 旧状态不迁移、不回读、不扫描、不覆盖、不删除。
 
-隔离 path/override/frozen-selection/bootstrap-no-migration/config 测试和受影响模块 `compileall` 已通过。项目虚拟环境补齐后，完整 Python suite 已通过：`681 passed, 26 skipped`；`pyflakes src scripts tests` 也已通过。Windows frozen package、真实应用运行及目标系统启动仍需单独验收；媒体矩阵中的 FLAC `decode_failed` 仍是已知未解决边界，不属于 W-12 证据。
+隔离 path/override/frozen-selection/bootstrap-no-migration/config 测试和受影响模块 `compileall` 已通过。项目虚拟环境补齐后，完整 Python suite 已通过：`681 passed, 26 skipped`；`pyflakes src scripts tests` 也已通过。Windows frozen package、真实应用运行及目标系统启动仍需单独验收；W-12 证据不替代媒体长文件性能或声卡播放验证。
 
 ### 1.4 状态 owner 与静态契约
 

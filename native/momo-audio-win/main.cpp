@@ -1,5 +1,6 @@
 #include "miniaudio.h"
 #include "SoundTouch.h"
+#include "../common/flac_streaminfo.h"
 #include <nlohmann/json.hpp>
 
 #define NOMINMAX
@@ -134,31 +135,40 @@ public:
             stop(); return false;
         }
         if (flac) {
-            ma_uint64 decodedFrames = 0;
-            for (;;) {
-                DWORD actualStream = 0, flags = 0;
-                LONGLONG timestamp = 0;
-                ComPtr<IMFSample> sample;
-                hr = reader_->ReadSample(kFirstAudioStream, 0, &actualStream, &flags,
-                                         &timestamp, &sample);
-                if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) { stop(); return false; }
-                if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) && !sample) break;
-                if (!sample) continue;
-                ComPtr<IMFMediaBuffer> buffer;
-                if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) { stop(); return false; }
-                BYTE* bytes = nullptr; DWORD maxLength = 0, currentLength = 0;
-                if (FAILED(buffer->Lock(&bytes, &maxLength, &currentLength))) { stop(); return false; }
-                constexpr DWORD frameBytes = kChannels * sizeof(float);
-                const bool valid = currentLength > 0 && currentLength % frameBytes == 0;
-                const ma_uint64 frames = valid ? currentLength / frameBytes : 0;
-                buffer->Unlock();
-                if (!valid || frames > std::numeric_limits<ma_uint64>::max() - decodedFrames) {
-                    stop(); return false;
+            const auto streamInfo = flac_streaminfo::read(std::filesystem::path(source));
+            if (streamInfo) {
+                const long double exactFrames = static_cast<long double>(streamInfo->total_samples) *
+                                                kSampleRate / streamInfo->sample_rate;
+                if (exactFrames <= 0 || exactFrames > static_cast<long double>(
+                        std::numeric_limits<long long>::max())) { stop(); return false; }
+                lengthFrames_ = static_cast<ma_uint64>(std::llround(exactFrames));
+            } else {
+                ma_uint64 decodedFrames = 0;
+                for (;;) {
+                    DWORD actualStream = 0, flags = 0;
+                    LONGLONG timestamp = 0;
+                    ComPtr<IMFSample> sample;
+                    hr = reader_->ReadSample(kFirstAudioStream, 0, &actualStream, &flags,
+                                             &timestamp, &sample);
+                    if (FAILED(hr) || (flags & MF_SOURCE_READERF_ERROR)) { stop(); return false; }
+                    if ((flags & MF_SOURCE_READERF_ENDOFSTREAM) && !sample) break;
+                    if (!sample) continue;
+                    ComPtr<IMFMediaBuffer> buffer;
+                    if (FAILED(sample->ConvertToContiguousBuffer(&buffer))) { stop(); return false; }
+                    BYTE* bytes = nullptr; DWORD maxLength = 0, currentLength = 0;
+                    if (FAILED(buffer->Lock(&bytes, &maxLength, &currentLength))) { stop(); return false; }
+                    constexpr DWORD frameBytes = kChannels * sizeof(float);
+                    const bool valid = currentLength > 0 && currentLength % frameBytes == 0;
+                    const ma_uint64 frames = valid ? currentLength / frameBytes : 0;
+                    buffer->Unlock();
+                    if (!valid || frames > std::numeric_limits<ma_uint64>::max() - decodedFrames) {
+                        stop(); return false;
+                    }
+                    decodedFrames += frames;
                 }
-                decodedFrames += frames;
+                if (decodedFrames == 0) { stop(); return false; }
+                lengthFrames_ = decodedFrames;
             }
-            if (decodedFrames == 0) { stop(); return false; }
-            lengthFrames_ = decodedFrames;
             totalFrames = lengthFrames_;
         }
         targetFrame_ = std::min(targetFrame, lengthFrames_);

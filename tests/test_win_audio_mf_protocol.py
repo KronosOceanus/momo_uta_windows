@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -75,6 +76,34 @@ class TestWindowsMfAudioProtocol(unittest.TestCase):
                     self.assertAlmostEqual(replies[2]["current"], 1.0, delta=0.02)
                     self.assertTrue(replies[3]["loop"])
                     self.assertFalse(replies[4]["loop"])
+    def test_hour_long_flac_load_and_seek_stay_within_command_budget(self):
+        with tempfile.TemporaryDirectory(prefix="momo-audio-mf-flac-long-") as tmp:
+            source = Path(tmp) / "one-hour.flac"
+            encoded = subprocess.run(
+                [self.ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i",
+                 "sine=frequency=440:sample_rate=44100:duration=3600", "-c:a", "flac", str(source)],
+                capture_output=True, timeout=60)
+            self.assertEqual(encoded.returncode, 0, encoded.stderr)
+            commands = [
+                {"id": 1, "cmd": "load", "path": str(source)},
+                {"id": 2, "cmd": "seek", "seconds": 3599.0},
+                {"id": 3, "cmd": "quit"},
+            ]
+            started = time.perf_counter()
+            result = subprocess.run(
+                [str(self.helper)], input="".join(json.dumps(command) + "\n" for command in commands),
+                capture_output=True, encoding="utf-8", timeout=10)
+            elapsed = time.perf_counter() - started
+            self.assertEqual(result.returncode, 0, result.stderr)
+            replies = {frame["id"]: frame for frame in
+                       (json.loads(line) for line in result.stdout.splitlines())
+                       if frame.get("type") == "reply"}
+            self.assertEqual(set(replies), {1, 2, 3}, result.stdout)
+            self.assertTrue(all(replies[index]["ok"] for index in replies), replies)
+            self.assertAlmostEqual(replies[1]["duration"], 3600.0, delta=0.05)
+            self.assertAlmostEqual(replies[2]["current"], 3599.0, delta=0.05)
+            self.assertLess(elapsed, 2.0, f"one-hour FLAC load/seek took {elapsed:.3f}s")
+
     def test_empty_media_keeps_public_load_failed_error(self):
         with tempfile.TemporaryDirectory(prefix="momo-audio-mf-invalid-") as tmp:
             empty = Path(tmp) / "empty.wav"
