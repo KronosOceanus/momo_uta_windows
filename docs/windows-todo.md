@@ -18,12 +18,12 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 
 | 优先级 | 项 | macOS 1.6.21 | Windows 当前 | 方案 |
 |---|---|---|---|---|
-| **P0** | W-01 原生媒体 helper（pcm / wav / probe） | `momo-media`（AVFoundation） | Windows helper/bridge、waveform/vocals 已接入；本机 MP3/AAC/OGG/PCM 矩阵通过；FLAC decode_failed；真实 htdemucs warm-cache smoke 在无 FFmpeg PATH 下通过；真实用户样本/冷缓存/其他 Windows 版本未验收 | [01](implementation/windows/windows-01-native-media.md) |
+| **P0** | W-01 原生媒体 helper（pcm / wav / probe） | `momo-media`（AVFoundation） | Windows helper/bridge、waveform/vocals 已接入；本机旧 helper 的 MP3/AAC/OGG/PCM 矩阵通过；已补 FLAC 按解码帧数计算时长及短样本回归，但本机无 CMake/MSVC，须在 Windows CI 重建并实测；真实用户样本/冷缓存/其他 Windows 版本未验收 | [01](implementation/windows/windows-01-native-media.md) |
 | **P0** | W-02 播放 helper 不再 spawn FFmpeg | AVAudioFile 原生解码 | `momo-audio-win` 已迁移到进程内 MF SourceReader；本机 x64 build、无 FFmpeg PATH 的格式协议 smoke 与真实设备播放/seek/loop 回归通过；Windows package builder 已去除 FFmpeg | [01](implementation/windows/windows-01-native-media.md) |
 | **P0** | W-03 thin / full 不随包 FFmpeg | `check_release` 拒绝 ffmpeg | builder/spec 已不复制；checker 递归拒绝 tree/ZIP 中 FFmpeg/常见 DLL；本机 thin/full clean 包 gate 通过，真实 full helper warm-cache no-FFmpeg smoke 通过；其他系统与正式发布验收待补 | [01](implementation/windows/windows-01-native-media.md) + [03](implementation/windows/windows-03-release-gates.md) |
 | **P0** | W-04 人声权重不随包 + 模型首次使用 UX | macOS full 不含 checkpoint；启动后台预取、首次分离共享下载、状态查询/有限 UI 轮询 | 已移除 build/spec 中的 checkpoint 复制；运行时固定 `TORCH_HOME` 与 `HF_HOME/HF_HUB_CACHE` 到状态 cache，启动后台预取、首次 vocals 共享等待、`/api/vocals/model` 状态端点和失败状态已实现；热缓存/冷缓存网络下载、失败重试及 frozen package 尚未验收 | [06](implementation/windows/windows-06-model-weights.md) + [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
 | **P1** | W-05 `MOMO_MEDIA_BACKEND` 三档语义 | native / auto / ffmpeg | native 默认；auto 仅在明确 `unsupported_format` 时走显式外部 `MOMO_FFMPEG`；ffmpeg 模式要求显式路径 | [01](implementation/windows/windows-01-native-media.md) |
-| **P1** | W-06 人声任务完成后的权威状态刷新 | macOS 1.6.19 done 后 `refreshSong(uid)` 重读 `/api/song/{uid}`；限定 UID，不重载音源，并按需刷新 LRC 波形 | 已实现：成功 job 先显示结果，再按 UID 重读 `/api/song/{uid}`；只在仍查看同一歌曲时应用，失败保留 job 结果，不重载音源，LRC 模式刷新波形；前端回归测试通过 | [02](implementation/windows/windows-02-vocals-refresh.md) |
+| **P1** | W-06 人声任务完成后的权威状态刷新 | macOS 1.6.19 done 后 `refreshSong(uid)` 重读 `/api/song/{uid}`；限定 UID，不重载音源，并按需刷新 LRC 波形 | 已实现：成功 job 先显示结果，再按 UID 重读 `/api/song/{uid}`；只在仍查看同一歌曲时应用，失败保留 job 结果，不重载音源，LRC 模式刷新波形；修正测试替身后 Node 全量测试 221 项通过 | [02](implementation/windows/windows-02-vocals-refresh.md) |
 | **P1** | W-07 发布门禁：包内禁 FFmpeg /（W-04 后）禁权重、无 FFmpeg 分离 smoke | macOS release workflow 有测试、cache-hit Demucs smoke、包内容门禁 | Windows 已有 FFmpeg tree/ZIP denylist、thin/full 本机 gate 和 no-FFmpeg helper smoke；W-04 移出权重后再启用 `.th` 禁止规则；跨版本/冷缓存未验收 | [03](implementation/windows/windows-03-release-gates.md) |
 | **P1** | W-08 发布遗留清理（草稿 release / 旧 tag / 版本号） | 发布前实时核验远端状态、资产与 checksums | 本地 release metadata/checksum tooling 已保留；远端 tag、草稿 Release、旧资产和公开版本必须在发布窗口实时核验，当前不宣称完成 | [03](implementation/windows/windows-03-release-gates.md) + [13-15](implementation/windows/windows-13-15-audit.md) |
 | **P1** | W-12 资源根 / 用户状态根分离 | `SOURCE_ROOT` + `STATE_ROOT`；开发状态不写 checkout，显式 `MOMO_STATE_HOME` 优先 | 已实现双根、`ROOT/DATA` 兼容别名、开发/frozen 默认状态目录、状态覆盖优先级、资源路径固定和默认 curated seed；不迁移旧 repo 数据。隔离 path/bootstrap/config 测试、完整 Python suite（681 passed，26 skipped）和受影响模块 compileall 已通过；frozen package/真实应用启动仍待单独验收 | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
@@ -34,9 +34,9 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 | **P2** | W-15 Windows release tooling 收口 | macOS workflow 增加完整 test gate、`clean-dist` 和统一资产命名 | 已新增 `packaging/clean-dist.ps1`：支持 thin/full/all、WhatIf、路径 containment，仅清理 dist/win64 生成物和 release summaries，保护 native/build/cache/state；已有 builder metadata/SHA-256 保留。远端发布和正式 frozen 验收不在本地完成 | [13-15](implementation/windows/windows-13-15-audit.md) |
 | **P2** | W-11 本机无 cmake / 编译链时的重打包路径 | macOS 本地输出与 CI 分工明确 | 已恢复显式 `packaging/build.ps1 -SkipNative`：仅接受 `dist/native/momo-audio.exe` 与 `momo-media.exe` 预构建 helper，缺任一文件即拒绝；实际 clean package run 与 helper hash policy 仍需 release machine 验证 | [13-15](implementation/windows/windows-13-15-audit.md) |
 
-| **P0** | W-16 发布前回归阻断项 | CI Node 测试、full-validation hot-cache、原生媒体测试执行顺序 | 已确认：Node vocals fixture 缺 `classList.remove` 导致 4 项失败；full workflow 仍传旧 `--repo` 且未准备 `--cache`；原生 helper 测试在 helper 构建前运行会被 skip。逐项修复并以 CI 命令复验 | [16](implementation/windows/windows-16-prepush-findings.md) |
-| **P1** | W-17 Media Foundation FLAC 时长精度 | probe 与播放时长须能从解码帧数兜底 | 源码确认 probe/player 直接依赖 `MF_PD_DURATION`，缺少短 FLAC duration fallback；本机测试矩阵对所有 probe 错误放行。须补回归并记录无法复现的样本 | [16](implementation/windows/windows-16-prepush-findings.md) |
-| **P2** | W-18 Windows 工具与文档一致性 | launcher 编码、过期 skip、包内 Torch DLL、验证数字 | 已发现 run-source 无 BOM 且含中文；两个 skip 文案引用已过期 M2/M6；windows.spec 收集 torch DLL 后 Analysis 却传空 binaries；完成后更新数字并 clean full build 验证 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P0** | W-16 推送前回归阻断项 | CI Node 测试、full-validation hot-cache、原生媒体测试执行顺序 | Node 221/221 通过（修复测试替身）；full-validation 已准备 hot-cache 并改用 `--cache`；thin job 已在测试前构建 native helpers。C++ FLAC 时长兜底已改源码/测试，但本机无 CMake/MSVC，必须等 Windows CI 编译及实测后才可关闭 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P1** | W-17 Media Foundation FLAC 时长精度 | probe 与播放时长须能从解码帧数兜底 | 已新增 FLAC 解码帧数时长兜底：probe 精确统计 PCM 帧；播放 helper 载入时计数后重新定位；格式矩阵不再放行意外 probe 错误并断言 0.25 秒样本误差 ≤0.02 秒。源码改动待 Windows CMake/MSVC 构建和真实 helper 测试 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P2** | W-18 Windows 工具与文档一致性 | launcher 编码、过期 skip、包内 Torch DLL、验证数字 | `run-source.ps1` 已加 UTF-8 BOM；skip 原因已更正；Torch DLL 已传入 PyInstaller Analysis；Python/Node 文档数字已纠正。干净 full build 与包内 DLL 核验仍待 CI/发版机完成 | [16](implementation/windows/windows-16-prepush-findings.md) |
 
 ## 2. 建议顺序
 
@@ -58,7 +58,7 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 
 ## 5. 本轮 Windows TODO 停止边界
 
-本轮已完成 W-06/W-09/W-10/W-13/W-14/W-15 的本地实现或审计，并复跑完整 Python suite：`701 passed, 25 skipped`。W-01/W-03/W-04/W-05/W-07/W-08/W-11/W-12 的已实现部分保持现状，冷缓存、frozen 包、目标系统、远端发布和无 CMake 重打包等无法由当前工作区可靠证明的事项已记录在 [completion boundary](implementation/windows/windows-todo-completion-boundary.md)；不把这些项目误报为正式发布验收。后续若没有新的目标机/网络/发布权限证据，Windows TODO 工作在该边界停止。
+本轮既有实现/审计复跑完整 Python suite：`Ran 702 tests; OK (skipped=25)`（677 项未跳过）。后续复核又发现 W-16/W-17/W-18 阻断项，已记录并按顺序修复；Node 测试现为 221/221 通过。当前 native helper 因本机 PATH 中无 CMake/编译器而无法重建，FLAC duration C++ 改动尚待目标构建机验证。W-01/W-03/W-04/W-05/W-07/W-08/W-11/W-12 的冷缓存、frozen 包、目标系统、远端发布和无 CMake 重打包事项仍按 [completion boundary](implementation/windows/windows-todo-completion-boundary.md) 中的限制处理，不把它们误报为正式发布验收。
 
 ## 6. 相关历史与完成证据
 

@@ -11,13 +11,17 @@
 7. **full PyInstaller DLL 收集风险**：`windows.spec` 先累积 Torch DLL 到 `binaries`，但 `Analysis` 参数却是 `binaries=[]`；须修正并通过干净 full 构建检查。
 8. **文档数字过期**：最新 Python 全量输出为 `Ran 702 tests`、`OK (skipped=25)`，即 677 项未跳过；文档不得写成 701 passed。
 
-## 修复次序与边界
+## 修复进度与验证
 
-按 W-16（Node、CI smoke/cache、helper 测试次序）、W-17（FLAC duration）、W-18（编码、skip、spec、文档）逐项处理。每项先复现/核验，再改代码、测试和文档；每阶段提交。native helper 若不能在当前机重新编译/运行，将实现标记为待目标机验证，不宣称修复完成。严禁将 `data/lyrics/` 或 `experiments/vocal-model-ab/` 的运行时数据纳入提交。
+- **已修复 Node fixture**：两个 `classList` 替身均实现 `remove()`；针对性 4 项测试通过，全量 Node 测试为 221 passed、0 failed。
+- **已修复 full-validation workflow**：准备 Hugging Face 模型 hot-cache，下载 smoke 所需两个文件，改用 `--cache build/full-model-cache`；新增静态回归测试。
+- **已调整 CI 原生测试顺序**：thin job 在测试前用 CMake 构建 `dist/native` 下的两个 helper；新增顺序回归检查。
+- **已改 FLAC 实现和测试**：probe 对 `.flac` 文件通过解码帧数计算时长；播放 helper 在载入 FLAC 时统计输出 PCM 帧并回到目标位置；格式矩阵现在不再放行任意 probe 错误，并要求 0.25 秒 FLAC 时长误差不超过 0.02 秒。
+- **已修复工具/审计项**：`run-source.ps1` 已加 UTF-8 BOM；过期 skip 文案已改成当前平台原因；`windows.spec` 将已收集的 Torch DLL 传入 `Analysis`；文档 Python 数字已更正。
+- **未完成的验证**：当前机器找不到 `cmake` 与 MSVC 编译器，不能重建 native helper。现有旧 helper 的 FLAC 矩阵仍按预期失败；新的 C++ 改动必须在带 CMake/MSVC 的 Windows CI/发版机编译后运行验证，不能据源码修改宣称已修复。
 
-## 当前初始证据
+## 初始复现证据
 
-- CI 等价 Node：221 项，217 passed，4 failed（4 项皆为 `classList.remove is not a function`）。
-- Python：702 total，25 skipped；非 skipped 为 677。
-- `run-source.ps1` 当前 UTF-8 无 BOM。
-- `windows.spec` 的 Analysis 明确传入空 `binaries=[]`。
+- Python 回归：设置 `MOMO_MEDIA` 指向不存在的 helper 以避免旧二进制误导 FLAC 结论，完整套件为 Ran 704 tests / OK（skipped=32）；本轮新增的 workflow/spec 测试包含在其中。因该环境变量，native helper 集成项会被跳过，不能作为媒体端到端验收。
+- CI 等价 Node：修复前 221 项中 217 通过、4 失败（均为 `classList.remove is not a function`）；修复后 221 项全部通过。
+- 本机 CMake/MSVC 不在 PATH 中，C++ 改动目前只有源码审查，没有编译或 helper 实测。

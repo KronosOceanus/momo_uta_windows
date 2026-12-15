@@ -1,33 +1,36 @@
-# Windows TODO completion boundary
+# Windows TODO 完成边界
 
-This report is the stopping boundary for the current local Windows pass. It records what was implemented or audited and what cannot be honestly marked complete without a different environment or a remote release decision.
+本报告记录本轮本地 Windows 工作的停止边界：哪些已实现或已审计，哪些在没有不同环境或远端发布决定的情况下**不能如实标为完成**。
 
-## Implemented and locally verified
+## 已实现且本地已验证
 
-- **W-04**: model checkpoints removed from package build/spec; app-owned Torch/Hugging Face cache, background prefetch, shared first-use wait, model endpoint/UI state, and denylist tests exist. Full cold-cache network and frozen package smoke remain environment-dependent.
-- **W-05**: native/auto/ffmpeg backend semantics and Windows Media Foundation path remain covered by the existing architecture/media tests. No macOS AVFoundation code was copied.
-- **W-06**: authoritative same-UID song refresh after vocals completion, LRC waveform refresh, stale-view protection, and no audio-source reload.
-- **W-09**: `LibraryState`, stable owner containers, validated reset/snapshot APIs, owner locks/journals, production missing snapshot reads. Compatibility aliases remain temporarily because the existing test suite still has direct fixture rebinding.
-- **W-10**: `JobState`, `JobSnapshot`, typed jobs snapshot APIs, existing `ProbeResult`, and lightweight contract tests.
-- **W-12**: source/state roots and bootstrap behavior were already implemented and remain covered by the existing path/config tests.
-- **W-13**: jobs runtime parity audit found no additional source gap requiring a rewrite.
-- **W-14**: cache/reference boundaries audited and Windows state-root/model-cache boundaries documented.
-- **W-15**: safe `packaging/clean-dist.ps1` with `-WhatIf`, variant selection, containment checks, and protected native/build/cache/state boundaries.
+- **W-04**：模型 checkpoint 已从构建/spec 中移除；应用自有的 Torch/Hugging Face 缓存、后台预取、首次使用的共享等待、模型状态接口/界面状态与禁止随包权重的测试均已存在。full 冷缓存网络下载与 frozen 包 smoke 仍取决于环境。
+- **W-05**：native/auto/ffmpeg 后端语义与 Windows Media Foundation 路径仍由已有的架构/媒体测试覆盖。没有拷入任何 macOS AVFoundation 代码。
+- **W-06**：人声完成后的同 UID 权威歌曲重读、LRC 波形刷新、旧视图防护、不重载音源。
+- **W-09**：`LibraryState`、稳定的 owner 容器、带校验的 reset/snapshot API、owner 锁/日志、生产代码的 missing snapshot 读取。兼容别名暂时保留，因为现有测试套件仍有直接重绑 fixture 的写法。
+- **W-10**：`JobState`、`JobSnapshot`、带类型的 jobs 快照 API、已有的 `ProbeResult`，以及轻量契约测试。
+- **W-12**：source/state 双根与 bootstrap 行为此前已实现，仍由已有的路径/配置测试覆盖。
+- **W-13**：jobs 运行时对齐审计未发现需要重写的额外源码缺口。
+- **W-14**：已审计缓存/权威数据边界，并记录 Windows 的状态根/模型缓存边界。
+- **W-15**：安全的 `packaging/clean-dist.ps1`，支持 `-WhatIf`、变体选择、containment 校验，并保护 native/build/缓存/状态边界。
 
-## Evidence
+## 依据
 
 ```text
-Focused W-09/W-10/W-13/W-14/W-15 pass: 66 passed
-Full Windows Python suite: 701 passed, 25 skipped
+W-09/W-10/W-13/W-14/W-15 专项通过：66 passed
+历史完整 Windows Python 全量：Ran 702 tests，OK（skipped=25；677 项未跳过）
+本轮新增测试后：Ran 704 tests，OK（skipped=32）；MOMO_MEDIA 指向不存在路径，native helper 集成项刻意跳过
+Node 全量测试：221 passed，0 failed（修复 classList 测试替身后）
+本地 CMake/MSVC：PATH 中不可用，native helper 改动尚未重建验证
 ```
 
-The media matrix still reports FLAC `decode_failed`; this is retained as an explicit known boundary, not broadened into a support claim.
+媒体矩阵中的旧版 `momo-media.exe` 仍报告 FLAC `decode_failed`。源码已加入按解码帧数兜底，并扩充了时长回归断言；但本机没有 CMake/MSVC，尚未重建 helper，故该修复仍待 Windows CI/发版机编译和实测，不能标为验证完成。
 
-## Not locally completable
+## 本地无法完成
 
-- **W-07/W-11**: clean frozen thin/full package rebuild and no-CMake repackaging require the target packaging toolchain and native artifact policy. Existing gates remain; no fake package result is recorded.
-- **W-08**: remote tags/releases/assets/checksums require live release-owner confirmation. Local files cannot establish remote publication state.
-- **W-04 cold cache**: success/failure/retry behavior depends on stable network access to the configured Hugging Face mirror and a clean target state root.
-- **W-01/W-03/W-12 frozen acceptance**: target Windows versions and a clean frozen launch need a separate release machine/run.
+- **W-07/W-11**：干净的 frozen thin/full 包重建与无 CMake 重打包需要目标打包工具链与 native 产物策略。门禁保持在现有状态，不记录任何伪造的打包结果。
+- **W-08**：远端 tag / release / 资产 / 校验和需要发布负责人现场确认。本地文件无法证明远端发布状态。
+- **W-04 冷缓存**：成功/失败/重试行为取决于配置的 Hugging Face 镜像的稳定网络访问，以及干净的目标状态根。
+- **W-01/W-03/W-12 frozen 验收**：目标 Windows 版本与干净的 frozen 启动需要单独的发布机/运行环境。
 
-No generated runtime data under `data/lyrics/` or `experiments/vocal-model-ab/` is included in the commits. When the user resumes, the next safe action is either to migrate remaining tests off W-09 compatibility aliases or run the target-machine release acceptance checklist; do not claim those environment-dependent items as complete from this workspace.
+提交中不包含 `data/lyrics/` 或 `experiments/vocal-model-ab/` 下的运行期生成数据。用户恢复后续工作时，下一步安全动作是：要么把剩余测试从 W-09 兼容别名迁走，要么跑目标机器的发布验收清单；不要把上述依赖环境的条目从当前工作区声明为已完成。

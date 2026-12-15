@@ -75,7 +75,7 @@ for dist in distributions():
 analysis = Analysis(
     [str(ROOT / "src" / "momo_uta_app" / "__main__.py")],
     pathex=[str(ROOT / "src")],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],

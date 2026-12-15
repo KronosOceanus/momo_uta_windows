@@ -291,7 +291,7 @@ class TestVocalTimeout(unittest.TestCase):
                     vocals_mod._separate("probe-cancel", str(root / "input.wav"), ticket=ticket)
             self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
 
-    @unittest.skipUnless(sys.platform == "darwin", "POSIX process-group test; Windows process-tree coverage is added in M6")
+    @unittest.skipUnless(sys.platform == "darwin", "POSIX process-group test; Windows Job Object/tree behavior is covered by tests/test_win_console.py")
     def test_timeout_kills_child_process_group(self):
         import subprocess
         import sys
