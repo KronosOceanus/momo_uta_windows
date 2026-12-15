@@ -33,8 +33,9 @@ Unverified boundary: cold-cache model download/retry, frozen-package startup, an
 
 `packaging/clean-dist.ps1` now provides a Windows-native, `SupportsShouldProcess` cleanup command. It accepts `thin`, `full`, or `all`, removes only generated app directories, ZIP archives, and release summaries under `dist/win64`, validates path containment, and explicitly protects native helpers, `build/`, model caches, and user state. Use `-WhatIf` before a real cleanup.
 
+`packaging/build.ps1` also supports explicit `-SkipNative` repackaging when prebuilt `dist/native/momo-audio.exe` and `momo-media.exe` are present; it refuses to proceed without both helpers. This avoids silently rebuilding or accepting a partial native payload. Helper hash/signature policy and a real clean package run still require release-machine validation.
+
 The existing builder continues to emit variant/version/commit metadata, SHA-256 sums, and package gates. W-15 does not perform remote release operations or delete native helper outputs.
 
-## Stop boundary
 
 This audit is complete for locally observable source/tooling. Do not claim W-13/W-14/W-15 as frozen-package or remote-release acceptance until the unverified items above are run and recorded.

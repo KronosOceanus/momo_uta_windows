@@ -2,7 +2,8 @@
 param(
     [ValidateSet('thin','full')]
     [string] $Variant = 'thin',
-    [switch] $Clean
+    [switch] $Clean,
+    [switch] $SkipNative
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -70,26 +71,29 @@ print(f'numpy={numpy.__version__} torch={torch.__version__} torchaudio={torchaud
 }
 
 $CMakeBuild = Join-Path $Root 'build\momo-audio-win-release'
-if ($env:MOMO_CMAKE_BUILD) {
-    $CMakeBuild = (Resolve-Path $env:MOMO_CMAKE_BUILD).Path
-    if (-not (Test-Path -LiteralPath (Join-Path $CMakeBuild 'CMakeCache.txt'))) {
-        throw "MOMO_CMAKE_BUILD is not a configured CMake directory: $CMakeBuild"
+if (-not $SkipNative) {
+    if ($env:MOMO_CMAKE_BUILD) {
+        $CMakeBuild = (Resolve-Path $env:MOMO_CMAKE_BUILD).Path
+        if (-not (Test-Path -LiteralPath (Join-Path $CMakeBuild 'CMakeCache.txt'))) {
+            throw "MOMO_CMAKE_BUILD is not a configured CMake directory: $CMakeBuild"
+        }
+    } else {
+        $CMakeVersionOutput = & cmake --version
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to determine CMake version.' }
+        $CMakeVersionLine = $CMakeVersionOutput | Select-Object -First 1
+        $CMakeMajorMatch = [regex]::Match($CMakeVersionLine, '(?i)cmake version\s+(\d+)')
+        $CMakeConfigArgs = @()
+        if ($CMakeMajorMatch.Success -and [int]$CMakeMajorMatch.Groups[1].Value -ge 4) {
+            $CMakeConfigArgs += '-DCMAKE_POLICY_VERSION_MINIMUM=3.5'
+        }
+        cmake -S native/momo-audio-win -B $CMakeBuild -A x64 @CMakeConfigArgs
+        if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
     }
-} else {
-    $CMakeVersionOutput = & cmake --version
-    if ($LASTEXITCODE -ne 0) { throw 'Unable to determine CMake version.' }
-    $CMakeVersionLine = $CMakeVersionOutput | Select-Object -First 1
-    $CMakeMajorMatch = [regex]::Match($CMakeVersionLine, '(?i)cmake version\s+(\d+)')
-    $CMakeConfigArgs = @()
-    if ($CMakeMajorMatch.Success -and [int]$CMakeMajorMatch.Groups[1].Value -ge 4) {
-        # CMake 4 removed compatibility with dependencies declaring cmake_minimum_required < 3.5.
-        $CMakeConfigArgs += '-DCMAKE_POLICY_VERSION_MINIMUM=3.5'
-    }
-    cmake -S native/momo-audio-win -B $CMakeBuild -A x64 @CMakeConfigArgs
-    if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed.' }
+    cmake --build $CMakeBuild --config Release --parallel
+    if ($LASTEXITCODE -ne 0) { throw 'Native audio helper build failed.' }
+} elseif (-not (Test-Path -LiteralPath (Join-Path $Root 'dist\native') -PathType Container)) {
+    throw '-SkipNative requires prebuilt helpers under dist\native.'
 }
-cmake --build $CMakeBuild --config Release --parallel
-if ($LASTEXITCODE -ne 0) { throw 'Native audio helper build failed.' }
 $NativeHelper = Join-Path $Root 'dist\native\momo-audio.exe'
 $MediaHelper = Join-Path $Root 'dist\native\momo-media.exe'
 if (-not (Test-Path -LiteralPath $NativeHelper)) { throw "Missing native helper: $NativeHelper" }
