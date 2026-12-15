@@ -49,14 +49,12 @@ class TestWindowsMediaFormatMatrix(unittest.TestCase):
                                        capture_output=True, timeout=15)
                 if probe.returncode:
                     error = json.loads(probe.stderr.decode("utf-8", "replace").splitlines()[-1])
-                    self.assertIn(error["error"], {
-                        "unsupported_format", "decode_failed", "no_audio_track", "media_missing",
-                    })
-                    outcomes[name] = f"probe:{error['error']}:{error.get('diagnostic', '')}"
-                    continue
+                    self.fail(f"{name} probe failed unexpectedly: {error}")
 
                 details = json.loads(probe.stdout.decode("utf-8"))
                 self.assertGreater(details["duration"], 0)
+                if name == "flac":
+                    self.assertAlmostEqual(details["duration"], 0.25, delta=0.02)
                 self.assertGreater(details["sampleRate"], 0)
                 expected_channels = {"wav-48k-stereo": 2, "wav-5.1": 6}.get(name)
                 if expected_channels is not None:

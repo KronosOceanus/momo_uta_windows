@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cwctype>
 #include <cstring>
 #include <filesystem>
 #include <iterator>
@@ -172,6 +173,10 @@ struct AudioInfo { unsigned rate = 0; unsigned channels = 0; double duration = 0
 class Source {
 public:
     explicit Source(const std::filesystem::path& path) {
+        auto extension = path.extension().wstring();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](wchar_t ch) { return static_cast<wchar_t>(std::towlower(ch)); });
+        is_flac_ = extension == L".flac";
         const DWORD attributes = GetFileAttributesW(path.c_str());
         if (attributes == INVALID_FILE_ATTRIBUTES) {
             const DWORD error = GetLastError();
@@ -193,6 +198,23 @@ public:
     }
 
     const AudioInfo& info() const { return info_; }
+    bool is_flac() const { return is_flac_; }
+
+    double measure_duration() {
+        std::vector<int16_t> pcm;
+        bool end = false;
+        uint64_t frames = 0;
+        while (!end) {
+            if (read(pcm, end)) {
+                const uint64_t chunk_frames = pcm.size() / info_.channels;
+                if (chunk_frames > std::numeric_limits<uint64_t>::max() - frames)
+                    throw Failure{ErrorCode::decode_failed};
+                frames += chunk_frames;
+            }
+        }
+        if (frames == 0 || info_.rate == 0) throw Failure{ErrorCode::decode_failed};
+        return static_cast<double>(frames) / info_.rate;
+    }
 
     void request_pcm() {
         ComPtr<IMFMediaType> output;
@@ -227,7 +249,7 @@ public:
                                                 &actual_stream, &flags, &timestamp, &sample);
         if (FAILED(hr)) throw Failure{classify(hr), hr};
         if (flags & MF_SOURCE_READERF_ERROR) throw Failure{ErrorCode::decode_failed};
-        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) { end = true; return false; }
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) end = true;
         if (!sample) return false;
         ComPtr<IMFMediaBuffer> buffer;
         HRESULT result = sample->ConvertToContiguousBuffer(&buffer);
@@ -288,6 +310,7 @@ private:
 
     ComPtr<IMFSourceReader> reader_;
     AudioInfo info_;
+    bool is_flac_ = false;
 };
 
 class AtomicWav {
@@ -373,9 +396,11 @@ void run_probe(const Options& options) {
     Source source(options.input);
     source.request_pcm();
     const auto& info = source.info();
-    if (!std::isfinite(info.duration) || info.duration <= 0 || info.rate == 0 || info.channels == 0)
+    double duration = info.duration;
+    if (source.is_flac()) duration = source.measure_duration();
+    if (!std::isfinite(duration) || duration <= 0 || info.rate == 0 || info.channels == 0)
         throw Failure{ErrorCode::decode_failed};
-    const std::string line = Json{{"duration", info.duration}, {"sampleRate", info.rate},
+    const std::string line = Json{{"duration", duration}, {"sampleRate", info.rate},
                                   {"channels", info.channels}}.dump() + "\n";
     write_handle(GetStdHandle(STD_OUTPUT_HANDLE), line.data(), line.size(), ErrorCode::output_failed);
 }
