@@ -60,7 +60,8 @@ python -m unittest discover -s tests
 node --experimental-vm-modules --test tests/*.test.cjs
 
 # 原生 helper（CMake + MSVC x64；同时产出 dist\native\momo-audio.exe 与 momo-media.exe）
-cmake -S native/momo-audio-win -B build/momo-audio-win-ci -A x64
+# -DCMAKE_POLICY_VERSION_MINIMUM=3.5 供 CMake 4 兼容 SoundTouch 的旧 cmake_minimum_required
+cmake -S native/momo-audio-win -B build/momo-audio-win-ci -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 cmake --build build/momo-audio-win-ci --config Release --parallel
 
 # 打包（ZIP，thin 或 full）
