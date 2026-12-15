@@ -27,11 +27,11 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 | **P1** | W-07 发布门禁：包内禁 FFmpeg /（W-04 后）禁权重、无 FFmpeg 分离 smoke | macOS release workflow 有测试、cache-hit Demucs smoke、包内容门禁 | Windows 已有 FFmpeg tree/ZIP denylist、thin/full 本机 gate 和 no-FFmpeg helper smoke；W-04 移出权重后再启用 `.th` 禁止规则；跨版本/冷缓存未验收 | [03](implementation/windows/windows-03-release-gates.md) |
 | **P1** | W-08 发布遗留清理（草稿 release / 旧 tag / 版本号） | 发布前实时核验远端状态、资产与 checksums | Windows 1.6.14 本地候选存在，远端状态不得从本地推断 | [03](implementation/windows/windows-03-release-gates.md) |
 | **P1** | W-12 资源根 / 用户状态根分离 | `SOURCE_ROOT` + `STATE_ROOT`；开发状态不写 checkout，显式 `MOMO_STATE_HOME` 优先 | 已实现双根、`ROOT/DATA` 兼容别名、开发/frozen 默认状态目录、状态覆盖优先级、资源路径固定和默认 curated seed；不迁移旧 repo 数据。隔离 path/bootstrap/config 测试、完整 Python suite（681 passed，26 skipped）和受影响模块 compileall 已通过；frozen package/真实应用启动仍待单独验收 | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
-| **P1** | W-13 统一 jobs runtime parity audit | rematch/pick/vocals/match/rebuild/waveform 统一 runtime，含共享复用、commit gate、pending | Windows 主要 runtime、HTTP tests 已存在；需逐项核对 macOS 当前 reference，不重做已有 runtime | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
+| **P1** | W-13 统一 jobs runtime parity audit | rematch/pick/vocals/match/rebuild/waveform 统一 runtime，含共享复用、commit gate、pending | 已完成源码审计：共享复用、活动上限、取消/超时、commit gate、旧同步 pending、shutdown 和 W-06 刷新均有实现/测试；未发现需重写的 parity gap，真实长任务仍需目标机验证 | [13-15](implementation/windows/windows-13-15-audit.md) |
 | **P2** | W-09 library 模块级状态 owner 化 | `LibraryState` + `reset_library_state()`，保留扫描 journal/锁边界 | 已实现 `LibraryState`、稳定 owner 容器、validated reset、`missing_snapshot()`，扫描锁→状态锁顺序保留；旧 fixture 重绑定仅作过渡同步；owner/refresh/selective/rebuild-race/HTTP 测试通过。测试迁移到 reset API仍可继续收口 | [04](implementation/windows/windows-04-library-state-owner.md) |
 | **P2** | W-10 JobSnapshot / ProbeResult 静态契约 | `JobState Literal` + `JobSnapshot TypedDict` + `ProbeResult`；不引入 mypy/pyright | 已新增 `JobState`/`JobSnapshot` 类型及 jobs `get/wait/_copy` 注解，保留 JSON 形状；ProbeResult 已存在并补充契约测试；25 项 jobs/media/contract 测试通过 | [05](implementation/windows/windows-05-typed-contracts.md) |
-| **P2** | W-14 cache/reference 边界对齐 | 权威 / 普通 cache / 昂贵 vocals / tmp 分层，启动 TTL/版本清理，失败 cache miss | Windows cache cleanup/wave 原子缓存大体已有；本轮已在核心 architecture/cache/development/library/nhlrc/contract references 加 Windows 路径与 W-12 状态边界，macOS packaging reference 已标平台限制；仍需做整体 reference 审核和缓存失效/清理测试矩阵 | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
-| **P2** | W-15 Windows release tooling 收口 | macOS workflow 增加完整 test gate、`clean-dist` 和统一资产命名 | Windows workflow 已有等价 lint/unit/Node gate；缺安全 `clean-dist` 和旧 dist/资产策略收口 | [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
+| **P2** | W-14 cache/reference 边界对齐 | 权威 / 普通 cache / 昂贵 vocals / tmp 分层，启动 TTL/版本清理，失败 cache miss | 已完成 Windows 路径/状态根/缓存层边界审计并记录；不迁移运行时数据；W-04 app-owned model cache 与原子 cache 行为已核对。冷缓存、frozen 包和目标系统仍未验收 | [13-15](implementation/windows/windows-13-15-audit.md) |
+| **P2** | W-15 Windows release tooling 收口 | macOS workflow 增加完整 test gate、`clean-dist` 和统一资产命名 | 已新增 `packaging/clean-dist.ps1`：支持 thin/full/all、WhatIf、路径 containment，仅清理 dist/win64 生成物和 release summaries，保护 native/build/cache/state；已有 builder metadata/SHA-256 保留。远端发布和正式 frozen 验收不在本地完成 | [13-15](implementation/windows/windows-13-15-audit.md) |
 | **P2** | W-11 本机无 cmake / 编译链时的重打包路径 | macOS 本地输出与 CI 分工明确 | Windows `-SkipNative` 仍未恢复；应与 W-15 一起设计路径 containment 和 helper hash 校验 | [03](implementation/windows/windows-03-release-gates.md) |
 
 ## 2. 建议顺序
@@ -52,7 +52,11 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 · 官网 —— mac 的 momo_uta_official 已经覆盖（1.6.20 已把 Windows 链接指向 momo_uta_windows），Windows 不再另做
 ```
 
-## 4. 相关历史与完成证据
+## 5. 本轮 Windows TODO 停止边界
+
+本轮已完成 W-06/W-09/W-10/W-13/W-14/W-15 的本地实现或审计，并复跑完整 Python suite：`701 passed, 25 skipped`。W-01/W-03/W-04/W-05/W-07/W-08/W-11/W-12 的已实现部分保持现状，冷缓存、frozen 包、目标系统、远端发布和无 CMake 重打包等无法由当前工作区可靠证明的事项已记录在 [completion boundary](implementation/windows/windows-todo-completion-boundary.md)；不把这些项目误报为正式发布验收。后续若没有新的目标机/网络/发布权限证据，Windows TODO 工作在该边界停止。
+
+## 6. 相关历史与完成证据
 
 - 旧 Windows 开发方案：[docs/historical/windows-开发方案.md](historical/windows-开发方案.md)（记录到 1.6.13：UMX-HQ 尝试、自建 FFmpeg 尝试与回滚）
 - Windows 1.6.14 切回 Demucs 见 `CHANGELOG.md` 的 1.6.14 段
