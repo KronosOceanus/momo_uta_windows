@@ -44,7 +44,7 @@ Windows 当前快照已落地 W-01..W-18 的全部本地实现/审计：原生�
 1. 推 main → 等 CI thin job（先构建 native helper → 全部测试 → 构建 → check_release_windows）
 2. 手动 workflow_dispatch（full_validation=true）→ 等 full 构建 + gate + 模型 hot-cache + 离线分离 smoke
 3. 两包都绿后：定版本号（当前 1.6.14 含未发布改动）+ 写 CHANGELOG → 打 tag v<ver>-win
-   → 删/替换旧草稿 release（挂的仍是 1.6.12 zip）→ 上传 thin/full zip + SHA256SUMS + VERSIONS
+   → 删/替换旧草稿 release（挂的仍是 1.6.12 zip）→ 上传 momo_uta-<ver>-win-x64-{thin,full}.zip + momo_uta-<ver>-checksums.txt + VERSIONS
 4. 实机验收：冷缓存首次模型下载/重试、真实声卡播放/seek、目标 Windows 版本 frozen 启动
 5. （可选，非阻塞）update.py 的检查更新仍指向 mac 仓库，Windows release 不会被应用内发现
 ```

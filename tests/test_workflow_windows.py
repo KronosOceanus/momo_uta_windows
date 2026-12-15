@@ -23,7 +23,9 @@ class TestWindowsWorkflowModelSmoke(unittest.TestCase):
         self.assertNotIn("--repo dist/win64/full", source)
         self.assertIn('add_argument("--cache", type=Path, required=True', smoke)
         self.assertIn("name: momo-uta-win-x64-full", source)
-        self.assertIn("dist/win64/Taoge-*-win-x64-full.zip", source)
+        self.assertIn("dist/win64/momo_uta-*-win-x64-full.zip", source)
+        self.assertIn("dist/win64/momo_uta-*-checksums.txt", source)
+        self.assertNotIn("Taoge-", source)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,14 @@ class TestWindowsBuildTooling(unittest.TestCase):
         self.assertIn("    binaries=binaries,", source)
         self.assertNotIn("    binaries=[],", source)
 
+    def test_archive_and_checksum_follow_ascii_release_naming(self):
+        source = (ROOT / "packaging" / "build.ps1").read_text("utf-8")
+        self.assertIn('"momo_uta-$Version-win-x64-$Variant.zip"', source)
+        self.assertIn('"momo_uta-$Version-checksums.txt"', source)
+        self.assertNotIn("Taoge-", source)
+        checker = (ROOT / "scripts" / "check_release_windows.py").read_text("utf-8")
+        self.assertIn('f"momo_uta-{version}-win-x64-{variant}.zip"', checker)
+
     def test_skip_native_requires_prebuilt_helpers(self):
         source = (ROOT / "packaging" / "build.ps1").read_text("utf-8")
         self.assertIn("[switch] $SkipNative", source)

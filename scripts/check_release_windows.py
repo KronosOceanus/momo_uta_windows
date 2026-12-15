@@ -156,7 +156,7 @@ def main() -> int:
         raise SystemExit(f"unsupported MOMO_VARIANT: {variant}")
     version = project_version()
     tree = DIST / variant
-    archive = DIST / f"Taoge-{version}-win-x64-{variant}.zip"
+    archive = DIST / f"momo_uta-{version}-win-x64-{variant}.zip"
     validate_tree(tree, variant)
     if not archive.is_file():
         raise SystemExit(f"missing archive: {archive}")

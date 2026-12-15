@@ -159,7 +159,7 @@ $Meta = [ordered]@{
 }
 $Meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $AppDir 'BUILD-INFO.json') -Encoding utf8
 
-$Archive = Join-Path $OutRoot "Taoge-$Version-win-x64-$Variant.zip"
+$Archive = Join-Path $OutRoot "momo_uta-$Version-win-x64-$Variant.zip"
 New-Item -ItemType Directory -Force $OutRoot | Out-Null
 if (Test-Path -LiteralPath $Archive) { Remove-Item -LiteralPath $Archive -Force }
 $Tar = Get-Command tar.exe -ErrorAction SilentlyContinue
@@ -168,7 +168,7 @@ if (-not $Tar) { throw 'tar.exe is required to create a Zip64 archive.' }
 if ($LASTEXITCODE -ne 0) { throw 'Archive creation failed.' }
 $ArchiveHash = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
 "$ArchiveHash  $(Split-Path $Archive -Leaf)" | Set-Content `
-    -LiteralPath (Join-Path $OutRoot 'SHA256SUMS.txt') -Encoding ascii
+    -LiteralPath (Join-Path $OutRoot "momo_uta-$Version-checksums.txt") -Encoding ascii
 $Versions = @(
     'Momo uta Windows x64 build'
     "version: $Version"

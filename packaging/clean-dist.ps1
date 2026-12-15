@@ -26,7 +26,8 @@ foreach ($v in $variants) {
 }
 # Archives and release summaries are generated outputs; native helpers, build/,
 # model caches, and user state are intentionally outside this target set.
-$targets.Add((Join-Path $DistRoot 'SHA256SUMS.txt'))
+Get-ChildItem -LiteralPath $DistRoot -File -Filter 'momo_uta-*-checksums.txt' -ErrorAction SilentlyContinue |
+    ForEach-Object { $targets.Add($_.FullName) }
 $targets.Add((Join-Path $DistRoot 'VERSIONS.txt'))
 $rootPrefix = $Root.TrimEnd('\') + '\'
 foreach ($target in ($targets | Select-Object -Unique)) {

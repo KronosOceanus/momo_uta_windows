@@ -73,9 +73,9 @@
 4. 手动触发 full validation（workflow_dispatch, full_validation=true），结果与提交 SHA 绑定
 5. 创建新 tag v<ver>-win 并推送；不覆盖既有发布 tag
 6. 建正式 Release，资产与构建清单绑定：
-     Taoge-<ver>-win-x64-thin.zip
-     Taoge-<ver>-win-x64-full.zip（仅在 full 放行时）
-     SHA256SUMS.txt / VERSIONS.txt
+     momo_uta-<ver>-win-x64-thin.zip
+     momo_uta-<ver>-win-x64-full.zip（仅在 full 放行时）
+     momo_uta-<ver>-checksums.txt / VERSIONS.txt
 7. 发布后核对资产可下载、哈希一致、Release/latest 指向正确；记录发布验收与未覆盖平台
 ```
 
@@ -90,7 +90,7 @@
 ```text
 build.ps1 增加 -SkipNative：
   跳过 CMake 编译，仅校验并复用 dist\native\momo-audio.exe 与 momo-media.exe
-  其他步骤（PyInstaller、校验、zip、SHA256SUMS）照常
+  其他步骤（PyInstaller、校验、zip、checksums）照常
 README / 方案里注明：仅用于「UI 小改」重打包，正式发布必须在 CI 全量构建
 ```
 

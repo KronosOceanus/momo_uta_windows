@@ -57,8 +57,8 @@ jobs:
         with:
           name: momo-uta-win-x64-thin
           path: |
-            dist/win64/Taoge-*-win-x64-thin.zip
-            dist/win64/SHA256SUMS.txt
+            dist/win64/momo_uta-*-win-x64-thin.zip
+            dist/win64/momo_uta-*-checksums.txt
             dist/win64/VERSIONS.txt
           if-no-files-found: error
           retention-days: 14
@@ -115,8 +115,8 @@ jobs:
         with:
           name: momo-uta-win-x64-full
           path: |
-            dist/win64/Taoge-*-win-x64-full.zip
-            dist/win64/SHA256SUMS.txt
+            dist/win64/momo_uta-*-win-x64-full.zip
+            dist/win64/momo_uta-*-checksums.txt
             dist/win64/VERSIONS.txt
           if-no-files-found: error
           retention-days: 14
