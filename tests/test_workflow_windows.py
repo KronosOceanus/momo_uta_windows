@@ -6,6 +6,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestWindowsWorkflowModelSmoke(unittest.TestCase):
+    def test_thin_job_builds_native_helpers_before_tests(self):
+        source = (ROOT / ".github" / "workflows" / "windows.yml").read_text("utf-8")
+        build = source.index("Build native helpers for integration tests")
+        tests = source.index("Run architecture, lint, and test gates")
+        self.assertLess(build, tests)
+        self.assertIn("cmake --build build/momo-audio-win-ci --config Release", source)
+
     def test_full_validation_prepares_cache_and_uses_current_cli(self):
         source = (ROOT / ".github" / "workflows" / "windows.yml").read_text("utf-8")
         smoke = (ROOT / "scripts" / "check_full_smoke_windows.py").read_text("utf-8")
