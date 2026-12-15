@@ -61,14 +61,15 @@ if (isViewedSong(uid) && viewMode() === 'lrc') loadWave(true);
 | `tests/test_jobs*.py` | 验证 VOC cache 提交早于 job done，取消/失败语义不变 |
 | `tests/vocals_ui.test.cjs` | 成功后重读、纯音乐状态、刷新失败保留结果、切歌不覆盖、LRC 刷波、不重载播放源、chip class 无残留 |
 
-## 4. 验收
+## 5. 当前实现与验证
 
-```text
-□ 成功 job result 先更新状态；随后权威 song GET 能校准有人声 / 纯音乐状态
-□ 服务端 GET 失败时仍显示成功 job result，不伪报失败
-□ 任务期间切到别歌、UID 不匹配或 view 改变时，旧结果不覆盖新视图
-□ 播放中完成人声：不重载播放源、不跳转位置、不打断播放
-□ 当前仍为同一首歌的 LRC 模式时刷新波形；非 LRC 不触发波形重载
-□ job done 晚于缓存提交；既有等待预算、取消/失败、chip class 回归全通过
-□ 不引入全局事件总线，不改变 HTTP JSON 契约
-```
+已完成：
+
+- `createVocals()` 注入 `refreshSong(uid)`，成功 job 先显示 job result，再读取 `/api/song/<uid>`。
+- 只有当前仍查看同一 UID 时才应用权威 payload；GET 失败保留成功 job 结果。
+- 不调用 `loadSource`；LRC 模式仅刷新人声波形。
+- `#vchip` 每次绘制先清理旧 class，避免完成/纯音乐状态颜色残留。
+- `tests/test_vocals_frontend.py` 覆盖刷新接线、UID 防护和不重载音源；完整 Python suite：`692 passed, 25 skipped`。
+- `node --check src/momo_player/static/app.js` 与 `vocals.js` 通过。
+
+仍需：真实浏览器交互下验证任务期间切歌、播放中完成和前端缓存刷新；这些不由静态源码测试替代。

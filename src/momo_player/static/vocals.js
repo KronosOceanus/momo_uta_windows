@@ -1,6 +1,6 @@
 /* 人声任务状态 / 任务列表 / 取消 */
 const MODEL_STATUS_MAX_FAILURES = 3;
-export function createVocals({autoStart, modelPrefetch, waitTimeoutMs, viewedSong, librarySongTitle, viewMode, api, waitJob, loadWave, done}) {
+export function createVocals({autoStart, modelPrefetch, waitTimeoutMs, viewedSong, librarySongTitle, viewMode, api, waitJob, loadWave, refreshSong, done}) {
 const state = {
   status: null,
   uid: null,
@@ -167,6 +167,7 @@ function pollModelStatus(){
 function paintVStatus(){
   const el=document.getElementById('vchip');
   if(el){
+    el.classList.remove('vdone', 'vinst');
     if(!state.status || state.status.state==='none') el.hidden=true;
     else{
       el.hidden=false;
@@ -240,7 +241,13 @@ async function startVocals(uid){
     if(result.state==='done'){
       state.status=result.result || {state:'done'};
       paintVStatus();
-      if(viewMode()==='lrc') loadWave(true);
+      if(refreshSong){
+         try{
+           const song=await refreshSong(uid);
+           if(isViewedSong(uid) && song && String(song.uid)===String(uid)) showSong(song);
+         }catch(_){ /* Keep the successful job result if the status reread fails. */ }
+       }
+       if(isViewedSong(uid) && viewMode()==='lrc') loadWave(true);
     }else{
       state.status={state:result.state==='canceled'?'canceled':'failed',
                 error:result.error || (result.state==='canceled'?'已取消':'人声分离失败')};

@@ -75,7 +75,8 @@ const vocals = createVocals({
     const song = library.findSong(uid);
     return song?.title || song?.orig;
   },
-  api, waitJob: (...args) => lyrics.waitJob(...args), loadWave: force => waveform.load(force), done: ui.done,
+  api, waitJob: (...args) => lyrics.waitJob(...args), loadWave: force => waveform.load(force),
+  refreshSong: uid => api('/api/song/'+encodeURIComponent(uid)), done: ui.done,
 });
 const lyrics = createLyricsDocument({
   api, jobs: config.jobs, dispatch,
