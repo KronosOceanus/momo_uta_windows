@@ -6,6 +6,7 @@ const {loadModule} = require('./helpers/frontend.cjs');
 async function fixture(waitTimeoutMs=1205000) {
   const chip = {hidden:true, textContent:'', classes:new Set(), classList:{
     toggle(name, enabled){ if(enabled) chip.classes.add(name); else chip.classes.delete(name); },
+    remove(...names){ for(const name of names) chip.classes.delete(name); },
   }};
   const context = vm.createContext({
     document:{getElementById(id){ return id==='vchip' ? chip : null; }},
@@ -53,7 +54,7 @@ test('vocal completion wait uses the queue and runtime deadline', async()=>{
 test('hover on an active chip reconciles a missing job before opening the task panel', async()=>{
   const nodes=new Map();
   const makeNode=()=>({hidden:true,textContent:'',innerHTML:'',className:'',dataset:{},
-    children:[],events:{},classList:{toggle(){}},
+    children:[],events:{},classList:{toggle(){},remove(){}},
     addEventListener(name,fn){ this.events[name]=fn; },
     append(...items){ this.children.push(...items); },
     appendChild(item){ this.children.push(item); },
