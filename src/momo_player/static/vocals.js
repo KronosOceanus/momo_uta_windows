@@ -164,6 +164,7 @@ function pollModelStatus(){
   });
 }
 
+function paintVStatus(){
   const el=document.getElementById('vchip');
   if(el){
     if(!state.status || state.status.state==='none') el.hidden=true;

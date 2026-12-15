@@ -128,11 +128,16 @@ def _model_cached() -> bool:
     return any((checkpoints / filename).is_file() for filename in _MODEL_TORCH_FILES)
 
 
+def _apply_model_env() -> dict:
+    env = _model_env()
+    os.environ.update({key: env[key] for key in ("TORCH_HOME", "HF_HOME", "HF_HUB_CACHE", "HF_ENDPOINT")
+                       if key in env})
+    return env
+
+
 def _download_model() -> None:
     _, _, hf_hub_cache = _model_cache_paths()
-    env = _model_env()
-    os.environ.update({key: env[key] for key in ("HF_HOME", "HF_HUB_CACHE", "HF_ENDPOINT")
-                       if key in env})
+    _apply_model_env()
     from huggingface_hub import hf_hub_download
     for filename in _MODEL_FILES:
         hf_hub_download(repo_id=_MODEL_REPO, filename=filename,
@@ -154,7 +159,7 @@ def _model_mark_ready_after_use() -> None:
 
 def _run_model_prefetch() -> None:
     try:
-        _model_env()
+        _apply_model_env()
         if _model_cached():
             _model_set_state("ready")
             return
