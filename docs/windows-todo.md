@@ -34,6 +34,10 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 | **P2** | W-15 Windows release tooling 收口 | macOS workflow 增加完整 test gate、`clean-dist` 和统一资产命名 | 已新增 `packaging/clean-dist.ps1`：支持 thin/full/all、WhatIf、路径 containment，仅清理 dist/win64 生成物和 release summaries，保护 native/build/cache/state；已有 builder metadata/SHA-256 保留。远端发布和正式 frozen 验收不在本地完成 | [13-15](implementation/windows/windows-13-15-audit.md) |
 | **P2** | W-11 本机无 cmake / 编译链时的重打包路径 | macOS 本地输出与 CI 分工明确 | 已恢复显式 `packaging/build.ps1 -SkipNative`：仅接受 `dist/native/momo-audio.exe` 与 `momo-media.exe` 预构建 helper，缺任一文件即拒绝；实际 clean package run 与 helper hash policy 仍需 release machine 验证 | [13-15](implementation/windows/windows-13-15-audit.md) |
 
+| **P0** | W-16 发布前回归阻断项 | CI Node 测试、full-validation hot-cache、原生媒体测试执行顺序 | 已确认：Node vocals fixture 缺 `classList.remove` 导致 4 项失败；full workflow 仍传旧 `--repo` 且未准备 `--cache`；原生 helper 测试在 helper 构建前运行会被 skip。逐项修复并以 CI 命令复验 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P1** | W-17 Media Foundation FLAC 时长精度 | probe 与播放时长须能从解码帧数兜底 | 源码确认 probe/player 直接依赖 `MF_PD_DURATION`，缺少短 FLAC duration fallback；本机测试矩阵对所有 probe 错误放行。须补回归并记录无法复现的样本 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P2** | W-18 Windows 工具与文档一致性 | launcher 编码、过期 skip、包内 Torch DLL、验证数字 | 已发现 run-source 无 BOM 且含中文；两个 skip 文案引用已过期 M2/M6；windows.spec 收集 torch DLL 后 Analysis 却传空 binaries；完成后更新数字并 clean full build 验证 | [16](implementation/windows/windows-16-prepush-findings.md) |
+
 ## 2. 建议顺序
 
 ```text
