@@ -85,12 +85,23 @@ def assert_no_ffmpeg_payload(names) -> None:
         raise ValueError("FFmpeg payload is forbidden in Windows package: " + ", ".join(forbidden[:8]))
 
 
+def is_model_payload(name: str) -> bool:
+    normalized = str(name).replace("\\", "/").strip("/")
+    parts = [part.casefold() for part in normalized.split("/") if part]
+    suffix = Path(normalized).suffix.casefold()
+    if suffix in {".th", ".safetensors"}:
+        return True
+    if parts and parts[0] == "models":
+        return True
+    if any(parts[index:index + 2] == ["_internal", "models"]
+           for index in range(len(parts) - 1)):
+        return True
+    return bool(parts and parts[0].startswith("momo-uta-")
+                and len(parts) > 1 and parts[1] == "models")
+
+
 def assert_no_model_payload(names) -> None:
-    forbidden = sorted(
-        name for name in names
-        if Path(str(name).replace("\\", "/")).suffix.casefold() in {".th", ".safetensors"}
-        or "/models/" in ("/" + str(name).replace("\\", "/")).casefold()
-    )
+    forbidden = sorted(name for name in names if is_model_payload(str(name)))
     if forbidden:
         raise ValueError("model checkpoint payload is forbidden in Windows package: "
                          + ", ".join(forbidden[:8]))

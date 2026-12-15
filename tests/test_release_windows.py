@@ -33,12 +33,18 @@ class TestWindowsReleaseFfmpegDenylist(unittest.TestCase):
     def test_model_checkpoint_payloads_are_rejected(self):
         for name in ("_internal/models/htdemucs/weights.th",
                      "_internal/models/htdemucs/model.safetensors",
-                     "models/anything.bin"):
+                     "models/anything.bin", "momo-uta-full/models/anything.bin"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 release.assert_no_model_payload([name])
 
     def test_model_free_package_members_are_allowed(self):
         release.assert_no_model_payload([
+            "momo-uta-full.exe", "_internal/torch/lib/torch_cpu.dll",
+            "_internal/demucs/repo.py", "_internal/momo_player/static/index.html",
+            "_internal/torchaudio/models/conformer.py",
+            "momo-uta-full/_internal/torchaudio/models/rnnt.py",
+        ])
+        release.assert_no_ffmpeg_payload([
             "momo-uta-full.exe", "_internal/torch/lib/torch_cpu.dll",
             "_internal/demucs/repo.py", "_internal/momo_player/static/index.html",
         ])

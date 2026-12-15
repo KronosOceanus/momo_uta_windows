@@ -18,7 +18,7 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 
 | 优先级 | 项 | macOS 1.6.21 | Windows 当前 | 方案 |
 |---|---|---|---|---|
-| **P0** | W-01 原生媒体 helper（pcm / wav / probe） | `momo-media`（AVFoundation） | Windows helper/bridge、waveform/vocals 已接入；本机旧 helper 的 MP3/AAC/OGG/PCM 矩阵通过；已补 FLAC 按解码帧数计算时长及短样本回归，但本机无 CMake/MSVC，须在 Windows CI 重建并实测；真实用户样本/冷缓存/其他 Windows 版本未验收 | [01](implementation/windows/windows-01-native-media.md) |
+| **P0** | W-01 原生媒体 helper（pcm / wav / probe） | `momo-media`（AVFoundation） | Windows helper/bridge、waveform/vocals 已接入；本机重建的 helper 通过 MP3/AAC/OGG/PCM/FLAC probe+PCM+WAV 矩阵；FLAC 6 个时长点通过；真实用户样本/冷缓存/其他 Windows 版本未验收 | [01](implementation/windows/windows-01-native-media.md) |
 | **P0** | W-02 播放 helper 不再 spawn FFmpeg | AVAudioFile 原生解码 | `momo-audio-win` 已迁移到进程内 MF SourceReader；本机 x64 build、无 FFmpeg PATH 的格式协议 smoke 与真实设备播放/seek/loop 回归通过；Windows package builder 已去除 FFmpeg | [01](implementation/windows/windows-01-native-media.md) |
 | **P0** | W-03 thin / full 不随包 FFmpeg | `check_release` 拒绝 ffmpeg | builder/spec 已不复制；checker 递归拒绝 tree/ZIP 中 FFmpeg/常见 DLL；本机 thin/full clean 包 gate 通过，真实 full helper warm-cache no-FFmpeg smoke 通过；其他系统与正式发布验收待补 | [01](implementation/windows/windows-01-native-media.md) + [03](implementation/windows/windows-03-release-gates.md) |
 | **P0** | W-04 人声权重不随包 + 模型首次使用 UX | macOS full 不含 checkpoint；启动后台预取、首次分离共享下载、状态查询/有限 UI 轮询 | 已移除 build/spec 中的 checkpoint 复制；运行时固定 `TORCH_HOME` 与 `HF_HOME/HF_HUB_CACHE` 到状态 cache，启动后台预取、首次 vocals 共享等待、`/api/vocals/model` 状态端点和失败状态已实现；热缓存/冷缓存网络下载、失败重试及 frozen package 尚未验收 | [06](implementation/windows/windows-06-model-weights.md) + [12](implementation/windows/windows-12-macos-1.6.21-sync.md) |
@@ -34,9 +34,9 @@ Windows 当前快照已有 W-01/W-02/W-03/W-05 和本机 thin/full 候选包 gat
 | **P2** | W-15 Windows release tooling 收口 | macOS workflow 增加完整 test gate、`clean-dist` 和统一资产命名 | 已新增 `packaging/clean-dist.ps1`：支持 thin/full/all、WhatIf、路径 containment，仅清理 dist/win64 生成物和 release summaries，保护 native/build/cache/state；已有 builder metadata/SHA-256 保留。远端发布和正式 frozen 验收不在本地完成 | [13-15](implementation/windows/windows-13-15-audit.md) |
 | **P2** | W-11 本机无 cmake / 编译链时的重打包路径 | macOS 本地输出与 CI 分工明确 | 已恢复显式 `packaging/build.ps1 -SkipNative`：仅接受 `dist/native/momo-audio.exe` 与 `momo-media.exe` 预构建 helper，缺任一文件即拒绝；实际 clean package run 与 helper hash policy 仍需 release machine 验证 | [13-15](implementation/windows/windows-13-15-audit.md) |
 
-| **P0** | W-16 推送前回归阻断项 | CI Node 测试、full-validation hot-cache、原生媒体测试执行顺序 | Node 221/221 通过（修复测试替身）；full-validation 已准备 hot-cache 并改用 `--cache`；thin job 已在测试前构建 native helpers。C++ FLAC 时长兜底已改源码/测试，但本机无 CMake/MSVC，必须等 Windows CI 编译及实测后才可关闭 | [16](implementation/windows/windows-16-prepush-findings.md) |
-| **P1** | W-17 Media Foundation FLAC 时长精度 | probe 与播放时长须能从解码帧数兜底 | 已新增 FLAC 解码帧数时长兜底：probe 精确统计 PCM 帧；播放 helper 载入时计数后重新定位；格式矩阵不再放行意外 probe 错误并断言 0.25 秒样本误差 ≤0.02 秒。源码改动待 Windows CMake/MSVC 构建和真实 helper 测试 | [16](implementation/windows/windows-16-prepush-findings.md) |
-| **P2** | W-18 Windows 工具与文档一致性 | launcher 编码、过期 skip、包内 Torch DLL、验证数字 | `run-source.ps1` 已加 UTF-8 BOM；skip 原因已更正；Torch DLL 已传入 PyInstaller Analysis；Python/Node 文档数字已纠正。干净 full build 与包内 DLL 核验仍待 CI/发版机完成 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P0** | W-16 推送前回归阻断项 | CI Node 测试、full-validation hot-cache、原生媒体测试执行顺序 | Node 221/221 通过；full-validation 已准备 hot-cache 并改用 `--cache`；thin job 已在测试前构建 native helpers。helper 本机重编成功，媒体/FLAC 矩阵通过；GitHub Actions full-validation 尚未实际运行 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P1** | W-17 Media Foundation FLAC 时长精度 | probe 与播放时长须能从解码帧数兜底 | 已新增 probe 解码帧计数与播放 helper 的 FLAC 精确长度/重新定位；MSVC 编译成功，0.25/0.5/0.8/1.0/1.5/2.7 秒 probe 时长回归全部通过。真实设备播放/seek opt-in 测试尚未执行 | [16](implementation/windows/windows-16-prepush-findings.md) |
+| **P2** | W-18 Windows 工具与文档一致性 | launcher 编码、过期 skip、包内 Torch DLL、验证数字 | `run-source.ps1` 已加 UTF-8 BOM；skip 原因已更正；Torch DLL 已传入 PyInstaller Analysis；隔离 full 构建成功并确认 11 个 DLL 入包；模型权重门禁已修正对 `torchaudio/models/*.py` 的误拒；Python/Node 记录已校正。正式 frozen smoke 仍待验证 | [16](implementation/windows/windows-16-prepush-findings.md) |
 
 ## 2. 建议顺序
 

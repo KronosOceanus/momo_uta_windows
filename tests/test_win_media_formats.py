@@ -84,6 +84,25 @@ class TestWindowsMediaFormatMatrix(unittest.TestCase):
                 outcomes[name] = "probe+pcm+wav:ok"
         print("Windows Media Foundation matrix:", json.dumps(outcomes, sort_keys=True))
 
+    def test_flac_probe_reports_exact_short_and_fractional_durations(self):
+        encoder = shutil.which("ffmpeg")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for seconds in (0.25, 0.5, 0.8, 1.0, 1.5, 2.7):
+                with self.subTest(seconds=seconds):
+                    source = root / f"flac-{seconds}.flac"
+                    encoded = subprocess.run(
+                        [encoder, "-y", "-v", "error", "-f", "lavfi", "-i",
+                         f"sine=frequency=440:sample_rate=44100:duration={seconds}",
+                         "-c:a", "flac", str(source)], capture_output=True, timeout=30)
+                    self.assertEqual(encoded.returncode, 0, encoded.stderr)
+                    probe = subprocess.run(
+                        [media.media_path(), "probe", "--input", str(source)],
+                        capture_output=True, timeout=20)
+                    self.assertEqual(probe.returncode, 0, probe.stderr)
+                    details = json.loads(probe.stdout.decode("utf-8"))
+                    self.assertAlmostEqual(details["duration"], seconds, delta=2 / 44100)
+
     def test_damaged_and_no_audio_inputs_are_not_misreported_unsupported(self):
         encoder = shutil.which("ffmpeg")
         with tempfile.TemporaryDirectory() as tmp:
