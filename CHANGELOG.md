@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.6.21] - 2026-12-15
+
+### 与 macOS 1.6.21 对齐
+
+- 媒体解码切换到 Windows 原生 Media Foundation helper（`momo-audio` / `momo-media`）；thin / full 均不再随包 FFmpeg，波形、probe、人声预处理与播放解码都走原生路径。
+- full 不再随包 HTDemucs 权重：首次启动后台预取到应用状态缓存（`%LOCALAPPDATA%\momo uta\data\cache`），首次人声分离共享同一份准备任务；新增 `/api/vocals/model` 模型状态接口与界面提示。
+- 资源根与用户状态根分离：开发状态目录为 `%LOCALAPPDATA%\momo uta dev`；覆盖优先级 `MOMO_STATE_HOME` → `MOMO_HOME` → `NIHONCO_HOME`。
+- 人声任务完成后按同一 UID 重读权威歌曲状态，LRC 模式下刷新波形，不重载播放源。
+- library 内存状态收口到 `LibraryState`；jobs 快照与 media probe 增加类型契约。
+- Windows 原生菜单栏移除（WinForms MenuStrip 不跟随深色主题），「关于」并入托盘菜单。
+- FLAC 时长优先读取 STREAMINFO；修正短时长/非整秒时长与长文件 load/seek 的时间预算。
+
+### 验证
+
+- 本地：Python `Ran 709 tests; OK (skipped=26)`；Node 221 passed；`check_arch` / `check_js` / pyflakes 通过；Windows Media Foundation 格式矩阵（MP3/AAC/M4A/OGG/FLAC/WAV 与 5.1）probe+pcm+wav 全通过。
+- 打包与发布验证见 GitHub Actions（thin / full-validation）。
+
 ## [1.6.14] - 2026-12-10
 
 ### 人声分离
