@@ -81,6 +81,15 @@ jobs:
           python -m PyInstaller --clean --noconfirm --distpath build/torch-probe/dist --workpath build/torch-probe/work packaging/torch_probe.spec
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./build/torch-probe/dist/torch-probe/torch-probe.exe
+      - name: Prepare hot model cache for offline smoke
+        shell: pwsh
+        env:
+          HF_ENDPOINT: https://hf-mirror.com
+        run: |
+          $cache = Join-Path $PWD 'build/full-model-cache/huggingface/hub'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          python -c "from huggingface_hub import hf_hub_download; import os; cache=os.path.join('build','full-model-cache','huggingface','hub'); [hf_hub_download(repo_id='adefossez/HTDemucs', filename=name, cache_dir=cache) for name in ('htdemucs.yaml','955717e8.safetensors')]"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build and validate full package
         shell: pwsh
         env:
@@ -92,6 +101,6 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python scripts/check_full_smoke_windows.py `
             --exe dist/win64/full/momo-uta-full/momo-uta-full.exe `
-            --repo dist/win64/full/momo-uta-full/_internal/models/htdemucs `
+            --cache build/full-model-cache `
             --output build/full-smoke-output --log build/full-smoke.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
