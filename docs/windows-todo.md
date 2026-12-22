@@ -1,7 +1,7 @@
 # Windows 待办（追平 macOS）
 
 > 更新：2026-12-15
-> 对照基线：macOS v1.6.21（2026-12-14）；Windows 项目版本标识 = **1.6.21**（本地工作树含未发布改动；W-03/W-05 的状态按当前快照记录，不表示已发布）
+> 对照基线：macOS v1.6.21（2026-12-14）；Windows 项目版本标识 = **1.6.22**（本地工作树含未发布改动；W-03/W-05 的状态按当前快照记录，不表示已发布）
 > 证据限制：`D:\AI\momo_uta` 当前快照没有 `.git`，无法可靠列出其最近提交或逐提交 diff；本表按 macOS 当前源码、CHANGELOG 1.6.21、审计和实施文档对照，不把相邻 Windows 仓库历史冒充 macOS 历史。
 > 详细梳理与分阶段方案：[12：对照 macOS 1.6.21](implementation/windows-12-macos-1.6.21-sync.md)
 > 对照材料：macOS `docs/reference/media.md`、`docs/reference/vocals-jobs.md`、`docs/implementation/原生媒体解码方案A/B`、`docs/implementation/异步任务刷新机制盘点与人声状态更新-2026-12-11.md`、library/typed-contracts 两份 2026-12-13 实施方案及 v1.6.19 发布审计。

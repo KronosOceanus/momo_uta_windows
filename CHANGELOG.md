@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.6.22] - 2026-12-22
+
+### 启动兼容
+
+- 修复从网络下载的 ZIP 解压后（文件带 Zone.Identifier / Mark of the Web）启动报 `Failed to resolve Python.Runtime.Loader.Initialize` 的问题：冻结包启动时自动清理解压目录里的该标记，用户不必再手动“解除封锁”。
+- 启动前预检 pythonnet 加载的 .NET Framework 运行时：失败时提示检查 .NET Framework 4.7.2+ 与文件完整性，不再误报为“未安装 WebView2 Runtime”。
+- 发布包 README 补充 .NET Framework 4.7.2+ 运行前提和解除封锁说明。
+
+### 验证
+
+- 从发布 ZIP 全新解压、干净 PATH + 空状态启动 GUI：窗口正常显示；给解压后的全部文件写入 `Zone.Identifier`（MOTW）后同样可以启动；删除 `Python.Runtime.dll` 时提示新的 .NET 运行时报错而不是 WebView2 报错。
+- Python / Node 全量测试与静态检查见 CI。
+
 ## [1.6.21] - 2026-12-15
 
 ### 与 macOS 1.6.21 对齐

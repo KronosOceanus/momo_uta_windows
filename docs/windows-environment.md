@@ -79,6 +79,8 @@ $env:MOMO_VARIANT = 'thin'; python scripts\check_release_windows.py
 
 运行依赖：Python 3.12、pywebview 6.2.1、pythonnet、Microsoft Edge WebView2 Runtime。前端是原生 ES modules，没有构建步骤。
 
+用户机器运行前提：Windows 10/11 x64、Microsoft Edge WebView2 Runtime、.NET Framework 4.7.2 或更高版本（推荐 4.8；Win10 1803+ / Win11 自带）。pywebview 在 Windows 上经 pythonnet 走 .NET Framework；下载的 ZIP 解压后文件带 `Zone.Identifier` 时 .NET 会拒绝加载 `Python.Runtime.dll`，所以冻结包启动时会自动清理解压目录中的该标记（只对 frozen 生效），并在此之前通过 `import clr` 做预检，失败时提示 .NET/文件完整性而不是误报 WebView2 缺失。
+
 测试里的 opt-in 集成项（真实声卡播放、MF 协议矩阵、真实 Demucs 推理）需要各自的环境变量，默认跳过，详见 `tests/` 顶部的 skip 条件。
 
 ## 3. 媒体与模型

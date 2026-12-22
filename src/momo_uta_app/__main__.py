@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sys
+import os
 import queue
 import threading
 from pathlib import Path
@@ -102,6 +103,58 @@ def _show_startup_error(exc: Exception) -> None:
         pass
 
 
+_ZONE_STREAM = ":Zone.Identifier"
+_CLR_ERROR_MARKERS = ("python.runtime", "pythonnet", "clr_loader")
+_WINDOWS_CLR_HELP = (
+    "无法加载 .NET 运行时（pythonnet），窗口无法启动。请检查：\n"
+    "1. 下载的 ZIP 是否完整解压（不要直接从压缩包内运行）；\n"
+    "2. 是否已安装 .NET Framework 4.7.2 或更高版本（推荐 4.8）；\n"
+    "3. 安全软件是否隔离了 _internal\\pythonnet\\runtime\\Python.Runtime.dll。"
+)
+
+
+def _strip_zone_identifiers(root: Path) -> int:
+    """Best-effort removal of the Mark-of-the-Web ADS from extracted bundle files."""
+    if os.name != "nt":
+        return 0
+    removed = 0
+    try:
+        for dirpath, _dirs, files in os.walk(root):
+            for name in files:
+                path = os.path.join(dirpath, name)
+                try:
+                    os.remove(path + _ZONE_STREAM)
+                except OSError:
+                    continue
+                removed += 1
+    except OSError:
+        pass
+    return removed
+
+
+def _is_pythonnet_error(exc: BaseException) -> bool:
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        text = f"{type(cur).__name__}: {cur}".lower()
+        if any(marker in text for marker in _CLR_ERROR_MARKERS):
+            return True
+        cur = cur.__cause__ or cur.__context__
+    return False
+
+
+def _check_windows_clr() -> None:
+    """Fail fast with an actionable message before starting the server/UI."""
+    if sys.platform != "win32":
+        return
+    try:
+        import importlib
+        importlib.import_module("clr")
+    except Exception as e:
+        raise RuntimeError(_WINDOWS_CLR_HELP + f"\n\n详细信息：{e}") from e
+
+
 def _acquire_instance_lock(path: str | Path | None = None):
     """拿平台单实例锁；失败说明已有实例。"""
     if sys.platform == "win32":
@@ -183,6 +236,11 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
     if instance_lock is None:
         _already_running()
         return
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        # 从网络下载的 ZIP 解压后，文件带 Zone.Identifier；.NET 加载器会拒绝加载
+        # 带该标记的 DLL（报 “Failed to resolve Python.Runtime.Loader.Initialize”）。
+        # 启动时清掉残留标记，用户无需手动解除封锁。
+        _strip_zone_identifiers(Path(sys.executable).resolve().parent)
     if sys.platform == "win32" and not _set_windows_app_id():
         diag.log("app", "SetCurrentProcessExplicitAppUserModelID failed")
     try:
@@ -201,6 +259,7 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
     LIB.load_cache_for_playlists()
     VOC.cleanup(protected={v.get("uid") for _, v in LIB.snapshot()})
     CACHE_CLEAN.cleanup_startup()
+    _check_windows_clr()
 
     srv = make_server(0)                     # 随机端口，不占 8766
     port = srv.server_address[1]
@@ -589,6 +648,8 @@ def _run_app(demo: bool = False, demo_auto: bool = False) -> None:
             ])
     except Exception as e:
         if sys.platform == "win32":
+            if _is_pythonnet_error(e):
+                raise RuntimeError(_WINDOWS_CLR_HELP + f"\n\n详细信息：{e}") from e
             raise RuntimeError(
                 "无法启动 Microsoft Edge WebView2。请安装或修复最新版 WebView2 Runtime，"
                 f"然后重新启动桃歌。\n\n详细信息：{e}") from e
