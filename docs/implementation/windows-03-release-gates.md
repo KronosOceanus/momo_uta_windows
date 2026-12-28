@@ -27,6 +27,8 @@
 保留：PE 架构、longPathAware manifest、版本与媒体 backend metadata 一致性
 构建元数据：BUILD-INFO/VERSIONS 写入 40 位 commit 与 tree 状态；checker 要求干净工作树且 commit 与当前 HEAD 一致
           （因此 `-AllowDirty` 本机试包不能通过发布校验）
+构建清理：build.ps1 成功后在 dist\win64 清理旧版本 ZIP/checksum、SHA256SUMS.txt 与旧变体目录（保留本次产物、
+          VERSIONS.txt 与当前变体目录）；clean-dist.ps1 清理全部生成包输出（支持 -WhatIf / -ArchivesOnly）
 权重：full 包不随包 checkpoint，checker 递归拒绝 `.th`、`.safetensors` 和 `models/` payload；热缓存 smoke、冷缓存下载和正式 frozen 包仍需分别验收
 ```
 

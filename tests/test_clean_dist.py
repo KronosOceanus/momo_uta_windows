@@ -15,14 +15,14 @@ class TestCleanDist(unittest.TestCase):
         self.assertIn("build/", source)
         self.assertIn("model caches", source)
 
-    def test_script_only_targets_current_version_outputs(self):
+    def test_script_targets_all_previous_package_outputs(self):
         source = SCRIPT.read_text("utf-8")
-        self.assertIn("$CurrentArchive = \"momo_uta-$Version-win-x64-full.zip\"", source)
-        self.assertIn("$CurrentChecksums = \"momo_uta-$Version-checksums.txt\"", source)
-        self.assertNotIn("momo_uta-*-checksums.txt", source)
-        self.assertNotIn("$targets.Add((Join-Path $DistRoot 'VERSIONS.txt'))", source)
-        self.assertIn("VERSIONS.txt is retained", source)
-        self.assertNotIn("-Filter '*.zip'", source)
+        self.assertIn("*-checksums.txt", source)
+        self.assertIn("*.zip", source)
+        self.assertIn("SHA256SUMS.txt", source)
+        self.assertIn("VERSIONS.txt", source)
+        self.assertIn("Get-ChildItem -LiteralPath $DistRoot -Directory", source)
+        self.assertIn("Get-ChildItem -LiteralPath $DistRoot -File", source)
 
     def test_script_has_dry_run_and_no_dead_variant_selector(self):
         source = SCRIPT.read_text("utf-8")
@@ -30,7 +30,6 @@ class TestCleanDist(unittest.TestCase):
         self.assertNotIn("$Variant", source)
         self.assertNotIn("ValidateSet", source)
         self.assertIn("ArchivesOnly", source)
-        self.assertIn("momo-uta-full", source)
 
 
 if __name__ == "__main__":

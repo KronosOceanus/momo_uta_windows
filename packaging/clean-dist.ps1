@@ -6,27 +6,24 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $DistRoot = Join-Path $Root 'dist\win64'
-$Project = Get-Content -LiteralPath (Join-Path $Root 'pyproject.toml') -Raw
-$VersionMatch = [regex]::Match($Project, '(?m)^version\s*=\s*"([^"]+)"')
-if (-not $VersionMatch.Success) { throw 'Unable to read project version.' }
-$Version = $VersionMatch.Groups[1].Value
-$CurrentArchive = "momo_uta-$Version-win-x64-full.zip"
-$CurrentChecksums = "momo_uta-$Version-checksums.txt"
 if (-not (Test-Path -LiteralPath $DistRoot -PathType Container)) {
     Write-Host "Nothing to clean: $DistRoot"
     exit 0
 }
 $targets = [System.Collections.Generic.List[string]]::new()
-$variantRoot = Join-Path $DistRoot 'full'
 if (-not $ArchivesOnly) {
-    $targets.Add((Join-Path $variantRoot 'momo-uta-full'))
+    foreach ($dir in Get-ChildItem -LiteralPath $DistRoot -Directory -Force) {
+        $targets.Add($dir.FullName)
+    }
 }
-$targets.Add((Join-Path $DistRoot $CurrentArchive))
-$targets.Add((Join-Path $DistRoot $CurrentChecksums))
-# Only current versioned outputs are targeted; native helpers, build/, model caches,
-# and user state remain outside the target set.
-# VERSIONS.txt is retained because it is unversioned and may describe a
-# historical/manual package; the next build safely overwrites it.
+foreach ($file in Get-ChildItem -LiteralPath $DistRoot -File -Force) {
+    if ($file.Name -eq 'VERSIONS.txt' -or $file.Name -eq 'SHA256SUMS.txt' -or
+        $file.Name -like '*-checksums.txt' -or $file.Name -like '*.zip') {
+        $targets.Add($file.FullName)
+    }
+}
+# All generated package outputs (every version and variant) are targeted;
+# native helpers, build/, model caches, and user state remain outside dist\win64.
 $rootPrefix = $Root.TrimEnd('\') + '\'
 foreach ($target in ($targets | Select-Object -Unique)) {
     $resolved = [System.IO.Path]::GetFullPath($target)
@@ -42,12 +39,6 @@ foreach ($target in ($targets | Select-Object -Unique)) {
         } else {
             Write-Host "Would remove $resolved"
         }
-    }
-}
-if (Test-Path -LiteralPath $variantRoot -PathType Container) {
-    $children = @(Get-ChildItem -LiteralPath $variantRoot -Force)
-    if ($children.Count -eq 0 -and $PSCmdlet.ShouldProcess($variantRoot, 'Remove empty variant directory')) {
-        Remove-Item -LiteralPath $variantRoot -Force
     }
 }
 Write-Host "Windows distribution cleanup complete (archivesOnly=$ArchivesOnly)."

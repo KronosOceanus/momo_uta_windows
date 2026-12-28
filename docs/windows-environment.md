@@ -69,8 +69,9 @@ cmake --build build/momo-audio-win-ci --config Release --parallel
 .\packaging\build.ps1 -Variant full
 # -Clean 清理构建中间物；-SkipNative 仅限本机复用 dist\native 中两项 helper（缺一个即拒绝）
 
-# 清理旧产物（只清 dist\win64 生成物，保护 native/build/cache/state；默认清 full app 目录 + 当前版本 ZIP/checksum）
+# 清理旧产物（清 dist\win64 下所有旧版本/变体的 ZIP、checksum、VERSIONS.txt 与解压目录；保护 native/build/cache/state）
 .\packaging\clean-dist.ps1 [-ArchivesOnly] [-WhatIf]
+# build.ps1 成功构建后也会自动清理 dist\win64 中以前的包输出（保留本次产物与当前变体目录）
 
 # 包校验
 $env:MOMO_VARIANT = 'full'; python scripts\check_release_windows.py

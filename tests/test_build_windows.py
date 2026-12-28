@@ -70,6 +70,17 @@ class TestWindowsBuildTooling(unittest.TestCase):
         self.assertIn("dist\\native\\momo-audio.exe", source)
         self.assertIn("dist\\native\\momo-media.exe", source)
 
+    def test_build_cleans_previous_package_outputs_after_success(self):
+        source = (ROOT / "packaging" / "build.ps1").read_text("utf-8")
+        self.assertIn("Clean previous package outputs", source)
+        self.assertIn("Refusing to clean path outside dist\\win64", source)
+        self.assertIn("$Item.Name -like '*.zip'", source)
+        self.assertIn("$Item.Name -like '*-checksums.txt'", source)
+        self.assertIn("$Item.Name -eq 'SHA256SUMS.txt'", source)
+        self.assertIn("if ($Item.Name -eq $Variant) { continue }", source)
+        self.assertGreater(source.index("Clean previous package outputs"),
+                           source.index("Archive creation failed"))
+
 
 
 if __name__ == "__main__":

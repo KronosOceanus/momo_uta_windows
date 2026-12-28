@@ -183,7 +183,7 @@ mac 1.7.1~1.7.3 的 tag/release 预检已按 Windows 手动 ZIP 流程实现为 
 **已实施范围**：
 - `packaging/build.ps1`：只接受/默认 `full`；每次构建均验证 CPU Torch/Demucs 依赖，metadata 固定为 full。
 - `packaging/windows.spec`：`MOMO_VARIANT` 只允许 full；删除 thin 的 exclusions 分支。
-- `packaging/clean-dist.ps1`：默认清理 full app 目录与当前版本 full ZIP/checksum，`-ArchivesOnly` 只清 ZIP/checksum；保留历史版本 ZIP/checksum 与 `VERSIONS.txt`。
+- `packaging/build.ps1` 成功构建后自动清理 `dist\win64` 中以前版本的 ZIP/checksum、`SHA256SUMS.txt` 与旧变体目录（保留本次产物、`VERSIONS.txt` 与当前变体目录）；`packaging/clean-dist.ps1` 清理全部生成包输出（所有版本/变体的 ZIP、checksum、`VERSIONS.txt`、解压目录），`-ArchivesOnly` 只清文件、`-WhatIf` 预演。
 - `scripts/check_release_windows.py`：只校验 full tree/ZIP 与 Torch/Demucs metadata；功能闭环审计追加校验当前版本 checksum sidecar 的 SHA-256 + archive name，并验证 `VERSIONS.txt` version/variant/archive binding，按 1 MiB chunk 流式 hashing。
 - `.github/workflows/windows.yml`：常规 full job 安装 CPU Torch/Demucs、构建/校验并上传 full artifact；full-validation 保留离线模型 smoke，artifact 名称与常规 job 区分；常规 job timeout 增至 90 分钟。
 - README、Windows 环境/发布文档、测试更新为 full-only；历史 1.6.22 发布事实保留。

@@ -190,5 +190,29 @@ $Versions = @(
     "archive: $($ArchiveHash)  $(Split-Path $Archive -Leaf)"
 ) -join [Environment]::NewLine
 $Versions | Set-Content -LiteralPath (Join-Path $OutRoot 'VERSIONS.txt') -Encoding utf8
+
+# Clean previous package outputs so dist\win64 only holds this build. Keep the
+# freshly written archive, checksum file, VERSIONS.txt and current variant tree.
+$KeepFiles = @(
+    [System.IO.Path]::GetFullPath($Archive),
+    [System.IO.Path]::GetFullPath((Join-Path $OutRoot "momo_uta-$Version-checksums.txt")),
+    [System.IO.Path]::GetFullPath((Join-Path $OutRoot 'VERSIONS.txt'))
+)
+$OutRootPrefix = [System.IO.Path]::GetFullPath($OutRoot).TrimEnd('\') + '\'
+foreach ($Item in @(Get-ChildItem -LiteralPath $OutRoot -Force)) {
+    $ItemPath = [System.IO.Path]::GetFullPath($Item.FullName)
+    if (-not $ItemPath.StartsWith($OutRootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "Refusing to clean path outside dist\win64: $ItemPath"
+    }
+    if ($Item.PSIsContainer) {
+        if ($Item.Name -eq $Variant) { continue }
+        Remove-Item -LiteralPath $ItemPath -Recurse -Force
+        continue
+    }
+    if ($KeepFiles -contains $ItemPath) { continue }
+    if ($Item.Name -like '*.zip' -or $Item.Name -like '*-checksums.txt' -or $Item.Name -eq 'SHA256SUMS.txt') {
+        Remove-Item -LiteralPath $ItemPath -Force
+    }
+}
 Write-Host "Built $AppDir"
 Write-Host "Built $Archive ($ArchiveHash)"
