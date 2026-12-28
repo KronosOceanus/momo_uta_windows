@@ -51,12 +51,14 @@ def read_match(path: Path, duration: float) -> dict | None:
         return None
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(old, dict):
+            return None
         old_lrc = old.get("lrc") or ""
         cached_ok = not old_lrc or valid_lrc(old_lrc)
         if cached_ok and (not duration or old.get("duration") or old.get("miss")):
             if not old.get("miss") or _negative_fresh(old, path):
                 return old
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         pass
     return None
 

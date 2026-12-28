@@ -1,5 +1,7 @@
 # 方案 06：人声权重不再随包（W-04）
 
+> 状态说明（2026-12-26）：本文是 W-04 在 1.6.x 阶段的设计与验收记录；文中 `thin` / `full` 双变体在当前 1.7.0 工作树已收口为仅 full，当前状态见 [Windows 待办](../windows-todo.md)。
+
 > 对应 TODO：W-04
 > 参考：macOS 1.6.19「不随包权重、运行时候选缓存」；“1.6.14 切回 Demucs” 的现状见 CHANGELOG
 
@@ -82,7 +84,7 @@ B 评估改用有明确模型权重再分发授权的模型（UMX-HQ 是曾评�
 
 ```text
 □ full 包内无 .th 文件；thin/full 发行包都无 FFmpeg（方案 01）
-□ 存在可验证缓存时：空 PATH、无 MOMO_FFMPEG 下，真实分离标准 WAV 成功
+□ 存在可验证缓存时：无 FFmpeg app PATH 下，真实分离标准 WAV 成功
 □ 真实输出的 checkpoint 路径位于预期 TORCH_HOME/cache 目录；没有使用 bundle 或意外用户目录
 □ 冷缓存隔离测试：明确观察首次下载请求、完成/失败结果、job 状态和 UI 提示；首次网络下载须单独记录，不以热缓存离线成功替代
 □ 冷缓存下载失败/中断后，不写 vocals 成功缓存；下次重试行为可预期，不留下损坏 checkpoint

@@ -69,6 +69,8 @@ async function player(checkBridge, nativeState = () => ({})) {
       // 播放引擎预载 / 人声状态请求不参与断言（测试环境没有这些后端）
       if (path.startsWith('/audio/')) return Promise.resolve({ok: false, status: 404,
         arrayBuffer: async () => new ArrayBuffer(0)});
+      if (path === '/api/vocals/model') return Promise.resolve({ok:true,
+        json:async()=>({state:'idle',available:true,reason:null,modelState:'idle'})});
       if (path === '/api/jobs' && JSON.parse(options?.body || '{}').kind==='rematch') {
         calls.push({path, body:JSON.parse(options.body)});
         const pending = deferred();
@@ -88,7 +90,7 @@ async function player(checkBridge, nativeState = () => ({})) {
     }
   });
   const editorState = {}, viewedState = {}, playingState = {}, libraryState = {};
-  const fixture = {};
+  const fixture = {activeWaveSource:'mix', waveLoads:[], waveHasData:false};
   const run = code => vm.runInContext(`with (fixture) { ${code}\n }`, context);
   context.fixture = fixture;
   if (checkBridge) {
@@ -155,8 +157,14 @@ async function player(checkBridge, nativeState = () => ({})) {
     }},
     './waveform.js': {createWaveform(ports) {
       const view = waveform.createWaveform(ports);
-      Object.assign(fixture, {loadWave() {}, measureCanvas() {}, syncWaveLabels() {}, syncFollow() {}});
-      return {...view, load: forward('loadWave'), measureCanvas: forward('measureCanvas'),
+      fixture.waveform=view;
+      Object.assign(fixture, {
+        syncWaveSource() { fixture.waveLoads.push(fixture.activeWaveSource); },
+        measureCanvas() {}, syncWaveLabels() {}, syncFollow() {},
+      });
+      return {...view, hasData:()=>fixture.waveHasData,
+        clear:()=>{ view.clear(); fixture.waveHasData=false; },
+        syncSource: forward('syncWaveSource'), measureCanvas: forward('measureCanvas'),
         syncWaveLabels: forward('syncWaveLabels'), syncFollow: forward('syncFollow')};
     }},
     './vocals.js': {createVocals(ports) {
@@ -187,7 +195,10 @@ async function player(checkBridge, nativeState = () => ({})) {
     set(left = 320, right = 480) { lyr.scrollTop = left; side.scrollTop = right; },
     get() { return [lyr.scrollTop, side.scrollTop]; },
   };
-  return {calls, requests, run, edit, dispatch, document, clickSong, scroll};
+  return {calls, requests, run, edit, dispatch, document, clickSong, scroll,
+    waveform:fixture.waveform, waveLoads:fixture.waveLoads,
+    setWaveSource:source=>{fixture.activeWaveSource=source;},
+    setWaveData:value=>{fixture.waveHasData=!!value;}};
 }
 
 async function rematchDocument({createJob, transitioning = false, onPick, searchResult, searchState} = {}) {
@@ -839,12 +850,42 @@ test('normal lyrics load only syncs vocals status and does not start a job', asy
 
 test('entering LRC mode starts vocals for the viewed song', async () => {
   const p = await player();
-  p.run("viewed.song={uid:'u0',version:'v'}; viewed.mode='normal'; globalThis.vstarted=null; startVocals=async uid=>{globalThis.vstarted=uid;}; measureCanvas=()=>{}; syncWaveLabels=()=>{}; syncFollow=()=>{}; loadWave=()=>{};");
+  p.run("viewed.song={uid:'u0',version:'v'}; viewed.mode='normal'; globalThis.vstarted=null; startVocals=async uid=>{globalThis.vstarted=uid;}; measureCanvas=()=>{}; syncWaveLabels=()=>{}; syncFollow=()=>{}; syncWaveSource=()=>{};");
   const opening = p.run('openLrcEditor(true)');
   p.requests[0].resolve({ok:true, rows:[]});
   await opening;
   await nextTurn();
   assert.equal(p.run('globalThis.vstarted'), 'u0');
+});
+
+test('leaving LRC, changing waveform source, and reopening LRC reloads the new source', async () => {
+  const p = await player();
+  p.run("viewed.song={uid:'u0',version:'v'}; viewed.mode='normal';");
+  const firstOpen = p.run('openLrcEditor(true)');
+  assert.equal(p.calls[0]?.path, '/api/lrc');
+  p.requests[0].resolve({ok:true, rows:[]});
+  assert.equal(await firstOpen, true);
+  assert.ok(p.waveLoads.includes('mix'));
+
+  // Model the mix cache becoming ready, then leave through the real LRC button
+  // path; document.load must clear it before a different source is selected.
+  p.setWaveData(true);
+  p.waveLoads.length=0;
+  const leaving = p.run("document.getElementById('lrcedit').onclick({})");
+  await nextTurn();
+  assert.equal(p.calls.at(-1).path, '/api/song/u0');
+  p.requests[1].resolve(song('0'));
+  assert.equal(await leaving, true);
+  if(p.requests[2]) p.requests[2].resolve(song('0'));
+  p.setWaveSource('vocals');
+
+  const secondOpen = p.run('openLrcEditor(true)');
+  assert.equal(p.calls.at(-1).path, '/api/lrc');
+  p.requests.at(-1).resolve({ok:true, rows:[]});
+  assert.equal(await secondOpen, true);
+  assert.ok(p.waveLoads.length>0);
+  assert.ok(p.waveLoads.includes('vocals'));
+  assert.equal(p.waveLoads.at(-1), 'vocals');
 });
 
 test('opening the editor keeps untimed file rows absent from playback', async () => {
@@ -1895,4 +1936,32 @@ test('native loop button passes current position as lead-in', async () => {
   p.run("viewed.mode='normal'; viewed.song={uid:'u0'}; playing.uid='u0'; viewed.lines=[{t:2,text:'a'},{t:4,text:'b'}]; playing.loop=true; playing.loopRow=0; audio._playing=true; audio._current=2.5; audio._duration=10; audio._src='';");
   p.run("audio.setLoop=(a,b,c)=>{window.__loop=[a,b,c]; return Promise.resolve(true);}; syncNativeLoop();");
   assert.equal(p.run('JSON.stringify(window.__loop)'), '[2,4,2.5]');
+});
+
+test('document load captures the vocals status token before awaiting the song payload', async () => {
+  const {createLyricsDocument} = await loadModule(vm.createContext({}), 'lyrics/document.js');
+  const calls = [];
+  const pending = deferred();
+  let token = 0;
+  const doc = createLyricsDocument({
+    api: async path => {
+      if (path === '/api/song/u0') return pending.promise;
+      throw new Error('unexpected request ' + path);
+    },
+    jobs: {}, dispatch() {}, isLoadCurrent: () => true, switchViewedSong: async () => true,
+    invalidateWaveRequest() {},
+    syncLyricMark() {}, syncModes() {}, clearWaveform() {}, markViewing() {},
+    showVocals: (song, statusToken) => calls.push([song.uid, statusToken]),
+    vocalsStatusToken: () => ++token,
+    syncBackPlaying() {}, paintTicks() {}, renderLrcTable() {}, render() {},
+    showPendingSong() {}, clearLyrics() {}, showOffset() {}, clearMenus() {},
+    lockRematch() {}, showRematchCandidates() {}, busy() {}, done() {}, flash() {},
+    viewedDuration: () => 0, refreshLibrary() {},
+  }, {});
+  const loading = doc.loadDocument('u0', undefined, 1, () => {});
+  await new Promise(resolve => setImmediate(resolve));
+  token = 99; // a status update lands while the song payload is still in flight
+  pending.resolve({uid: 'u0', lines: [{t: 0, text: 'x'}], version: 'v'});
+  await loading;
+  assert.deepEqual(calls.at(-1), ['u0', 1]);
 });

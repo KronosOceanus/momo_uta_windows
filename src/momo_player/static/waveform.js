@@ -8,12 +8,12 @@
  * @param {object} ports.dom Page controls via getElementById and querySelectorAll,
  *   offscreen canvas via createCanvas(), and page resize subscription via onResize(fn).
  * @param {object} ports.view songUid() returns the viewed UID or nullish, and songDuration()
- *   and offset() read its timing. activeRowTime() and rowTimes() supply raw lyric
- *   timestamps (rowTimes is iterable). navItems() yields playable {i, t} entries
+ *   and offset() read its timing. activeRowTime() supplies the raw active lyric timestamp.
+ *   navItems() yields playable {i, t} entries whose times include the offset.
  *   whose times include the offset. selectRow(i) selects in the active view.
  * @param {object} ports.playback isSelfPlaying() tests whether the viewed song is the
  *   current audio source, even when paused. currentSongTime(), duration(), and
- *   seekSong(seconds) use the source timeline.
+ *   seekPlayback(seconds) use the source timeline.
  * @param {object} ports.offset canEdit() gates inline offset editing. set(seconds)
  *   updates the viewed offset synchronously, syncModes() refreshes the mode UI,
  *   highlightAt(seconds) updates the active row, and save(uid, seconds) persists it.
@@ -25,7 +25,7 @@
  *   value, options), paintTicks(), and done(message) provide view utilities.
  */
 export function createWaveform({settings = {}, dom, view, playback, offset, requests, fetchWave, createWaveJob, getWaveJob, ui}) {
-  const wave = {mark:null, positions:Object.create(null), data:null};
+  const wave = {mark:null, positions:Object.create(null), data:null, loading:null};
   const height = settings.height || 120;
   const spanMin = settings.minSpan || 2;
   const spanMax = settings.maxSpan || 10;
@@ -49,7 +49,7 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     const dur=self ? playback.duration() : (wave.data?.duration || view.songDuration() || 0);
     const t=Math.max(0, dur ? Math.min(dur, base+delta) : base+delta);
     wave.positions[uid]=t; wave.mark=t;
-    if(self) playback.seekSong(t);
+    if(self) playback.seekPlayback(t);
     else { ui.paintTicks(); drawFrame(); }
   }
   function waveTime(){
@@ -222,17 +222,21 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     drawFrame();
   }
 
+  async function applyOffsetValues(seconds){
+    return applyOffset(dom.getElementById('offval'), seconds);
+  }
   async function applyOffset(el, seconds){
     offset.set(Math.round(seconds*100)/100);
-    el.textContent=view.offset().toFixed(2)+'s';
+    if(el) el.textContent=view.offset().toFixed(2)+'s';
     offset.syncModes();
     draw();
     ui.paintTicks();
-    offset.highlightAt(playback.currentSongTime());
+    if(playback.isSelfPlaying()) offset.highlightAt(playback.currentSongTime());
     const uid=view.songUid();
-    if(uid==null) return;
+    if(uid==null) return null;
     const r=await offset.save(uid, view.offset());
     if(r && r.ok===false) ui.done(r.error||'歌曲已不可用');
+    return r;
   }
 
   function bindControls(){
@@ -269,7 +273,7 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
       const v=viewStart();                             // 点击时以当前屏幕窗口为准
       const t=Math.round((v.start + ratio*v.span)*100)/100;
       setWaveMarker(t);
-      if(playback.isSelfPlaying()) playback.seekSong(t);
+      if(playback.isSelfPlaying()) playback.seekPlayback(t);
       draw();
     });
     dom.onResize(()=>{ measureCanvas(); draw(); });
@@ -310,11 +314,25 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     }
   }
   function getWaveSource(uid){ return String(view.waveSource?.(uid) || 'mix'); }
+  function syncSource(){
+    const uid=view.songUid();
+    if(uid==null) return;
+    const source=getWaveSource(uid);
+    if(wave.data && String(wave.data.uid)===String(uid)
+        && String(wave.data.source ?? 'mix')===source) return;
+    if(wave.loading && wave.loading.uid===String(uid) && wave.loading.source===source) return;
+    return load(true);
+  }
   async function load(force){
     const uid=view.songUid();
-    if(uid==null || (!force && wave.data && String(wave.data.uid)===String(uid))) return;
-    const seq=requests.begin();
+    if(uid==null) return;
     const source=getWaveSource(uid);
+    if(!force && wave.data && String(wave.data.uid)===String(uid)
+        && String(wave.data.source ?? 'mix')===source) return;
+    if(wave.loading && wave.loading.uid===String(uid) && wave.loading.source===source) return;
+    const seq=requests.begin();
+    const loading={uid:String(uid),source,seq};
+    wave.loading=loading;
     const current=()=>requests.isCurrent(seq) && view.songUid()!=null &&
       String(view.songUid())===String(uid) && getWaveSource(uid)===source;
     wave.data=null;
@@ -355,11 +373,20 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
     }catch(e){
       if(!current()) return;
       if(hint) hint.textContent=e.code==='timeout' || e.message==='timeout' ? '波形生成超时' : '波形加载失败';
+    }finally{
+      if(wave.loading===loading) wave.loading=null;
     }
   }
 
   return Object.freeze({
-    clear(){ wave.data = null; WAVE_RANGE = null; },
+    clear(){
+      requests.begin();
+      wave.data=null;
+      wave.loading=null;
+      WAVE_RANGE=null;
+      const hint=dom.getElementById('wavehint');
+      if(hint) hint.textContent='';
+    },
     hasData: () => !!wave.data,
     mark: () => wave.mark,
     clearMark(){ wave.mark = null; },
@@ -371,6 +398,6 @@ export function createWaveform({settings = {}, dom, view, playback, offset, requ
       bindControls();
     },
     invalidateTheme(){ WAVE_COLORS = null; WAVE_STATIC = null; },
-    load, measureCanvas, syncWaveLabels, syncFollow, draw, drawFrame,
+    load, syncSource, applyOffset: applyOffsetValues, measureCanvas, syncWaveLabels, syncFollow, draw, drawFrame,
   });
 }

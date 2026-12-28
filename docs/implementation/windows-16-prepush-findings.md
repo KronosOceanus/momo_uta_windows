@@ -1,5 +1,7 @@
 # Windows 推送前核查与修复计划（W-16/W-17/W-18）
 
+> 状态说明（2026-12-26）：本文记录 1.6.22 推送前的检查与修复；CI 的 thin job 现为 full job（1.7.0 起仅构建 full），当前状态见 [1.7.4 对照清单](../1.7.4/windows-todo.md)。
+
 ## 已确认的问题
 
 1. **Node 测试阻断**：CI 命令 `node --experimental-vm-modules --test tests/*.test.cjs` 在当前树实测 221 项中 217 通过、4 失败；失败来自人声 UI 测试替身缺少 `classList.remove()`。

@@ -1,5 +1,7 @@
 # Windows 发布工具审计（W-13 / W-14 / W-15）
 
+> 状态说明（2026-12-26）：本文记录当时的 release tooling 审计；`clean-dist` 现已随 1.7.0 full-only 改为 `full|all`，只清当前版本 full 产物并保留历史版本与 `VERSIONS.txt`（见 [Windows 待办](../windows-todo.md)）。
+
 ## 范围与依据
 
 本审计把当前 Windows 实现与 macOS 参考实现做对照，但**不把 macOS 的历史记录、未实际运行的打包测试当作 Windows 的证据**。仓库不要求 mypy/pyright；Windows 实现继续保留 Media Foundation 边界。

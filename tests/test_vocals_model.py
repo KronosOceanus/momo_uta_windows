@@ -1,4 +1,5 @@
 """Background model preparation stays non-blocking and uses app-owned caches."""
+import builtins
 import threading
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from momo_player.core import vocals
+from momo_player.http.routes import H
 
 
 class TestVocalModelPrefetch(unittest.TestCase):
@@ -20,6 +22,35 @@ class TestVocalModelPrefetch(unittest.TestCase):
             result = vocals.start_model_prefetch()
         self.assertEqual(result["state"], "unavailable")
         self.assertTrue(vocals._MODEL_EVENT.is_set())
+
+    def test_status_includes_capability_and_model_state_without_demucs_import(self):
+        with patch.object(vocals, "installed", return_value=False):
+            result = vocals.model_prefetch_status()
+        self.assertFalse(result["available"])
+        self.assertEqual(result["reason"], "no_demucs")
+        self.assertEqual(result["modelState"], result["state"])
+
+    def test_model_endpoint_never_imports_demucs_or_torch(self):
+        original_import = builtins.__import__
+
+        def guarded_import(name, *args, **kwargs):
+            if name.split(".", 1)[0] in {"demucs", "torch"}:
+                raise AssertionError(f"unexpected heavy import: {name}")
+            return original_import(name, *args, **kwargs)
+
+        class Handler:
+            result = None
+
+            def _json(self, value):
+                self.result = value
+                return value
+
+        handler = Handler()
+        with patch.object(vocals, "installed", return_value=False), \
+             patch("builtins.__import__", side_effect=guarded_import):
+            result = H._get_vocals_model(handler)
+        self.assertEqual(result["reason"], "no_demucs")
+        self.assertEqual(handler.result, result)
 
     def test_cached_model_becomes_ready_without_download(self):
         with patch.object(vocals, "_model_prefetch_supported", return_value=True), \

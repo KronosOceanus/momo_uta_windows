@@ -12,7 +12,7 @@ help:
 	@echo "make test-python     # Python 架构检查与测试"
 	@echo "make app             # 桌面应用（唯一入口）"
 	@echo "make clean-cache      # 清歌词缓存 / 波形 / 注音"
-	@echo "make check-release    # 检查 dist/ 里 thin/full 的版本/helper/签名/zip"
+	@echo "make check-release    # 检查 dist/ 里的 full Windows 版本/helper/签名/zip"
 	@echo "make clean-index      # 清曲库索引 / 指纹索引"
 	@echo "make api             # 命令行跑一次接口，验证可用"
 	@echo ""
@@ -62,7 +62,7 @@ lint-python:
 	$(PY) -m pyflakes src scripts tests
 
 check-release:
-	$(PY) scripts/check_release.py
+	$(PY) scripts/check_release_windows.py
 
 build-tables:
 	$(PY) -m tools.build.build_tables

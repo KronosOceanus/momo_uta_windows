@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.7.0] - 2026-12-28
+
+### 与 macOS 1.7.4 对齐
+
+- **只播伴奏**：人声分离同时产出 16k 单声道人声与 44.1k 立体声伴奏；缓存升级为 `cache_generation` 版本化文件（schema 2，`meta.json` 唯一提交点、原子发布、锁内 CAS），容量上限 2GB → 8GB（LRU + 启动孤儿清理），旧格式缓存不读取、不迁移。
+- 新增 `/audio/<uid>?source=accompaniment` 音频地址与严格 source 校验，HTTP 与 native 音频桥共用同一解析器；`/api/vocals/model` 增加 `available` / `reason` 能力状态。
+- 播放栏新增伴奏按钮（关 / 开 / 不可用三态）与 `K` 快捷键；无缓存时复用或启动 vocals 任务，完成后按 UID / jobId / 意图校验自动切源；取消中再次开启有一次自动重试与两种 toast。
+- **播放层重构**：`PlaybackIntent` / `EffectivePosition` / `sourceGeneration` / `transactionToken`；切源事务 latest-wins + fail-closed（失败暂停并清空 source，不回滚旧 URL）；loop 由播放器按当前有效位置与播放歌曲时间线重建；所有 seek 统一走 `seekPlayback`；波形 `syncSource`、`clear()` 作废在途请求、`#offchip` 走 waveform owner；`/api/song` 的 vocals 状态校验文档加载 token。
+- **媒体后端 native-only**：`MOMO_MEDIA_BACKEND=auto|ffmpeg` 与 `MOMO_FFMPEG` 不再支持，非法值在创建 waveform / vocals 任务前返回错误；README、THIRD_PARTY_NOTICES 与文档同步。
+- 桌面入口拆分为 `api` / `quit` / `window` / `lifecycle`（保留 Windows 托盘、全局热键、MOTW 清理、pythonnet 预检与 CLI 兼容导出）；`importing.py` 按阶段拆分并增加导入契约测试；`except Exception` 收窄。
+- **打包与发布**：Windows 只构建 / 校验 / 发布 full x64（移除 thin；1.6.22 已发布的 thin/full 资产与 tag 不变）；冻结包随附 `demo_driver.js` 并校验 demo 资产；`--momo-demucs --help` 作为冻结包 Demucs 导入门禁；新增 `scripts/guard_release_windows.py` 发布前检查（已有同名 tag / Release 拒绝，untagged 历史草稿仅告警）；`check_release_windows.py` 校验 checksum 与 `VERSIONS.txt` 绑定当前 ZIP；`clean-dist` 只清当前版本 full 输出并保留历史版本与 `VERSIONS.txt`。
+- 构建/发布门禁补充：`build.ps1` 拒绝脏工作树（`-AllowDirty` 仅本机试包）并把完整 commit 与 `tree` 状态写入元数据，checker 校验干净树且 commit 与当前 HEAD 一致；checker 额外拒绝 `torchaudio`/`torio` FFmpeg 原生扩展；workflow 用 `Start-Process -Wait -PassThru`（经 `packaging/invoke-process.ps1`）读取 `--momo-demucs --help` 的真实退出码；离线 smoke 同时校验 `no_vocals.wav`（44.1 kHz 立体声）；应用内检查更新与 `open_url` 白名单指向 `KronosOceanus/momo_uta_windows`。
+- 文档：新增本轮对照清单 `docs/1.7.4/windows-todo.md` 与闭环审计 `docs/1.7.4/windows-functional-closure-audit.md`。
+
+### 验证
+
+- Windows Python suite：**Ran 826 tests，OK（skipped=28）**；Node **333/333**（20 个文件，`--experimental-vm-modules`）；`check_arch` / `check_js` / pyflakes 通过。
+- 在本机隔离 full 构建（`build.ps1 -Variant full -SkipNative`，当时尚未加入干净树/commit 校验）后，`check_release_windows.py`、冻结 `--momo-demucs --help` 与 frozen full GUI 全新状态启动（窗口 `桃歌 v1.7.0`）均通过；当前规则要求在干净提交上由 CI 重跑。
+- GitHub hosted CI / `full-validation`、冷缓存模型下载、真实声卡与目标 Windows 版本验收尚未执行。
+
 ## [1.6.22] - 2026-12-22
 
 ### 启动兼容

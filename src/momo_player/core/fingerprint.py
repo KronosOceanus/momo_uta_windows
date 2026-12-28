@@ -45,8 +45,8 @@ def _load() -> dict:
     if _CACHE is None:
         try:
             data = json.loads(INDEX.read_text(encoding="utf-8"))
-            _CACHE = data if data.get("_v") == INDEX_VERSION else {}
-        except Exception:
+            _CACHE = data if isinstance(data, dict) and data.get("_v") == INDEX_VERSION else {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             _CACHE = {}
     return _CACHE
 
@@ -105,7 +105,7 @@ def flush() -> bool:
             FS.atomic_write_json(INDEX, data, indent=None)
             _DIRTY = False
             return True
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             diag.log("library", f"fingerprint flush failed: {e}")
             return False
 
@@ -117,6 +117,7 @@ def _duration(path: Path) -> float | None:
         if info is not None and getattr(info, "info", None):
             return float(info.info.length)
     except Exception:
+        # Mutagen format handlers expose backend-specific parse exceptions.
         pass
     # mutagen 读不了 wav 时（没有 INFO 块）用标准库补
     try:
@@ -125,6 +126,8 @@ def _duration(path: Path) -> float | None:
             with wave.open(str(path), "rb") as w:
                 return w.getnframes() / float(w.getframerate())
     except Exception:
+        # wave/mutagen audio decoders use format-specific exceptions; duration is
+        # optional and a failed decode must fall through to the stable path hash.
         pass
     return None
 
@@ -174,5 +177,6 @@ def fingerprint(audio: str | Path, force: bool = False, *, pending: dict | None 
             store_records({key: record})
         return fp
     except Exception:
-        # 读不了（测试占位文件、损坏文件等）：退回路径哈希，保证有稳定 id
+        # Fingerprinting is a no-throw identity boundary for unreadable and
+        # damaged user audio; fall back to a deterministic path-based ID.
         return hashlib.md5(str(p).encode()).hexdigest()[:12]

@@ -12,6 +12,7 @@ import array
 import importlib.util
 import math
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -36,6 +37,7 @@ MODEL = VC["model"]
 MIN_RATIO = VC["ratio_min"]          # 有唱帧占比超过它 → 认为有人声
 FRAME = VC["frame_sec"]              # VAD 帧长（秒）
 SAMPLE_RATE = VC["sample_rate"]
+DEFAULT_MAX_BYTES = 8 * 1024 ** 3
 
 _ACTIVE = frozenset({"queued", "running", "canceling"})
 _lock = threading.RLock()
@@ -52,6 +54,20 @@ class SeparationTimeout(RuntimeError):
     code = "timeout"
 
 
+class SeparationMediaError(RuntimeError):
+    """A momo-media failure whose stable helper code reaches the API state."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+class AudioChanged(RuntimeError):
+    """The source audio changed while a separation job was running."""
+
+    code = "input_changed"
+
+
 class Ticket:
     """同一 uid 的一次执行；等待方持有它直到观察到该次终态。"""
 
@@ -61,6 +77,7 @@ class Ticket:
         self._queued_at = time.monotonic()
         self._cancel = threading.Event()
         self._proc: subprocess.Popen | None = None
+        self._committed = False
         self._state = {"state": "queued", "since": time.time()}
 
 
@@ -174,9 +191,13 @@ def _run_model_prefetch() -> None:
 
 
 def model_prefetch_status() -> dict:
-    """Return the model preparation state for the startup status UI."""
+    """Return model preparation and capability state without importing Demucs."""
     with _MODEL_LOCK:
-        return dict(_MODEL_STATUS)
+        status = dict(_MODEL_STATUS)
+    available = installed()
+    return {**status, "available": available,
+            "reason": None if available else "no_demucs",
+            "modelState": status.get("state", "idle")}
 
 
 def start_model_prefetch() -> dict:
@@ -216,25 +237,142 @@ def wait_model_prefetch(*, cancel_requested=lambda: False,
 
 
 def paths(uid: str) -> tuple[Path, Path, Path]:
-    d = VOCALS / uid
-    return d, d / "vocals.wav", d / "meta.json"
+    directory = VOCALS / str(uid)
+    return directory, directory / "vocals.wav", directory / "meta.json"
 
 
-def _touch(uid: str, m: dict) -> None:
-    m["last_used"] = int(time.time())
+def _safe_uid_directory(directory: Path, *, create: bool = False) -> Path:
+    """Return a cache UID directory only when it is a direct child of VOCALS."""
+    if _is_reparse_point(VOCALS):
+        raise RuntimeError("VOCALS 缓存根目录不能是符号链接或 junction")
+    root = VOCALS.resolve()
     try:
-        _, _, mp = paths(uid)
-        FS.atomic_write_json(mp, m, indent=1)
-    except Exception:
-        pass
+        if directory.absolute().parent != VOCALS.absolute():
+            raise RuntimeError("缓存 UID 目录必须是 VOCALS 的直接子目录")
+    except OSError as error:
+        raise RuntimeError("缓存 UID 目录无效") from error
+    if _is_reparse_point(directory):
+        raise RuntimeError("缓存 UID 目录不能是符号链接或 junction")
+    if create:
+        directory.mkdir(parents=True, exist_ok=True)
+    if _is_reparse_point(directory) or not directory.is_dir():
+        raise RuntimeError("缓存 UID 目录无效")
+    resolved = directory.resolve()
+    if resolved.parent != root:
+        raise RuntimeError("缓存 UID 目录越界")
+    return resolved
+
+
+def _generation_name(value: object) -> bool:
+    return (isinstance(value, str) and 16 <= len(value) <= 64
+            and all(c in "0123456789abcdef" for c in value))
 
 
 def meta(uid: str) -> dict | None:
-    _, _, m = paths(uid)
-    out = FS.read_json(m, None)
-    if not isinstance(out, dict):
+    with _lock:
+        directory, _wav, marker = paths(uid)
+        try:
+            directory = _safe_uid_directory(directory)
+        except (OSError, RuntimeError):
+            return None
+        marker_path = directory / marker.name
+        if marker_path.is_symlink() or not marker_path.is_file():
+            return None
+        out = FS.read_json(marker_path, None)
+        if not isinstance(out, dict):
+            return None
+        return out if out.get("model", MODEL) == MODEL else None
+
+
+def _meta_marker(uid: str) -> bool:
+    """Whether a safe UID directory has a meta marker, even if it is malformed."""
+    directory, _wav, marker = paths(uid)
+    try:
+        if directory.absolute().parent != VOCALS.absolute() or _is_reparse_point(directory):
+            return False
+        return marker.exists() or marker.is_symlink()
+    except OSError:
+        return False
+
+
+def cache_files(uid: str, metadata: dict | None = None) -> dict | None:
+    with _lock:
+        return _cache_files_unlocked(str(uid), metadata)
+
+
+def _cache_files_unlocked(uid: str, metadata: dict | None = None) -> dict | None:
+    """Return only files named by a valid schema-2 manifest."""
+    metadata = meta(uid) if metadata is None else metadata
+    if not isinstance(metadata, dict) or metadata.get("schema") != 2:
         return None
-    return out if out.get("model", MODEL) == MODEL else None
+    generation = metadata.get("cache_generation")
+    files = metadata.get("files")
+    if not _generation_name(generation) or not isinstance(files, dict):
+        return None
+    if metadata.get("has_vocals") is False:
+        return {} if metadata.get("has_accompaniment") is False and not files else None
+    if metadata.get("has_vocals") is not True or metadata.get("has_accompaniment") is not True:
+        return None
+    expected = {"vocals": f"vocals-{generation}.wav",
+                "accompaniment": f"accompaniment-{generation}.wav"}
+    if files != expected:
+        return None
+    if metadata.get("accompaniment") != {
+            "format": "wav", "sample_rate": 44_100, "channels": 2}:
+        return None
+    try:
+        directory = _safe_uid_directory(VOCALS / str(uid))
+    except (OSError, RuntimeError):
+        return None
+    out = {}
+    for key, filename in expected.items():
+        path = directory / filename
+        try:
+            st = path.lstat()
+            if path.is_symlink() or not path.is_file() or st.st_size <= 0:
+                return None
+            if path.resolve().parent != directory:
+                return None
+        except OSError:
+            return None
+        out[key] = path
+    return out
+
+
+def cache_snapshot(uid: str) -> tuple[str, dict | None, dict | None]:
+    """Derive cache validity, metadata, and resolved generation files once."""
+    uid = str(uid)
+    with _lock:
+        cached = meta(uid)
+        if cached is None:
+            return ("invalid", None, None) if _meta_marker(uid) else ("none", None, None)
+        files = cache_files(uid, cached)
+        if files is None:
+            return "invalid", cached, None
+        return ("pure" if not files else "ready"), cached, files
+
+
+def cache_state(uid: str) -> str:
+    return cache_snapshot(str(uid))[0]
+
+
+def _touch(uid: str, m: dict) -> None:
+    try:
+        with _lock:
+            directory, _wav, marker = paths(uid)
+            directory = _safe_uid_directory(directory)
+            marker = directory / marker.name
+            if marker.is_symlink() or not marker.is_file():
+                return
+            current = FS.read_json(marker, None)
+            if (not isinstance(current, dict)
+                    or current.get("schema") != 2
+                    or current.get("cache_generation") != m.get("cache_generation")):
+                return
+            current["last_used"] = int(time.time())
+            FS.atomic_write_json(marker, current, indent=1)
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 def _snapshot(ticket: Ticket, uid: str, *, include_ticket: bool = False) -> dict:
@@ -254,28 +392,23 @@ def status(uid: str, ticket: Ticket | None = None) -> dict:
             return _snapshot(ticket, uid)
         if current and current._state["state"] in _ACTIVE:
             return _snapshot(current, uid)
-        cached = meta(uid)
-        if cached:
+        cache_status, cached, _files = cache_snapshot(uid)
+        if cache_status in {"ready", "pure"}:
             return {"state": "done", **cached, "uid": uid}
-        return (_snapshot(current, uid) if current else {"state": "none", "uid": uid})
+        if cache_status == "invalid":
+            return {"state": "none", "cache_state": "invalid", "uid": uid}
+        return _snapshot(current, uid) if current else {"state": "none", "uid": uid}
 
 
 def ensure(uid: str, audio: str, *, begin_commit=None) -> dict:
-    """Return cache or ensure one ticketed run.
-
-    ``begin_commit`` is bound only when this call creates a new ticket; it is
-    called by that worker under the VOC lock immediately before cache publish.
-    Existing shared tickets retain their original callback. Cached completions
-    do not invoke it. A canceling run returns status only: retry ensure() once
-    the old run and its cleanup have finished, without joining its ticket.
-    """
+    """Return a validated cache or enqueue one shared ticketed separation."""
     uid = str(uid)
     with _lock:
         current = _states.get(uid)
         if current and current._state["state"] in _ACTIVE:
             return _snapshot(current, uid, include_ticket=current._state["state"] != "canceling")
-        cached = meta(uid)
-        if cached:
+        cache_status, cached, _files = cache_snapshot(uid)
+        if cache_status in {"ready", "pure"}:
             _touch(uid, cached)
             return {"state": "done", **cached, "uid": uid}
         ticket = Ticket(uid, begin_commit=begin_commit)
@@ -325,7 +458,7 @@ def cancel(uid: str, include_running: bool = True,
         if ticket is None and selected is not current:
             return _snapshot(selected, uid)
         state = selected._state["state"]
-        if state not in _ACTIVE:
+        if state not in _ACTIVE or selected._committed:
             return {"ok": True, **_snapshot(selected, uid)}
         if state == "running" and not include_running:
             return {"ok": False, **_snapshot(selected, uid), "error": "任务正在执行"}
@@ -350,14 +483,9 @@ def cancel_all(include_running: bool = True) -> list[dict]:
 
 
 def _discard_outputs(uid: str) -> None:
-    _d, wav, meta = paths(uid)
-    for p in (wav, meta):
-        try:
-            p.unlink()
-        except FileNotFoundError:
-            pass
-        except Exception:
-            pass
+    # Separation output stays in a private staging directory until commit.
+    # Never delete a prior generation when canceling a replacement run.
+    return
 
 
 def _start_worker() -> None:
@@ -430,8 +558,14 @@ def installed() -> bool:
 
 
 def _demucs_cmd() -> list[str]:
-    """打包后不能再用 python -m demucs；全量包走 app 子命令，薄壳走外部命令。"""
+    """Prefer an explicit external command; frozen apps must have a real entrypoint."""
     diag.log("vocals", f"demucs resolve frozen={getattr(sys, 'frozen', False)} exe={sys.executable}")
+    explicit = os.environ.get("MOMO_DEMUCS")
+    if explicit:
+        found = TOOLS.find_tool("demucs", "MOMO_DEMUCS")
+        if found:
+            return [found]
+        raise RuntimeError(f"MOMO_DEMUCS 指定的 Demucs 命令不可用：{explicit}")
     try:
         import importlib
         importlib.import_module("demucs")
@@ -442,7 +576,59 @@ def _demucs_cmd() -> list[str]:
     found = TOOLS.find_tool("demucs", "MOMO_DEMUCS")
     if found:
         return [found]
+    if getattr(sys, "frozen", False):
+        raise RuntimeError("当前冻结应用未包含 Demucs，也未找到外部 Demucs。请安装 full 版或设置有效的 MOMO_DEMUCS 路径。")
     return [sys.executable, "-m", "demucs"]
+
+
+def _input_version(audio: str | Path) -> tuple[int, ...]:
+    """Fingerprint source identity and mutation-sensitive stats on POSIX/Windows."""
+    st = os.stat(audio)
+    # Windows st_ctime is creation time, not a mutation timestamp. On POSIX it
+    # remains useful for detecting metadata/content changes beyond mtime.
+    identity = (int(getattr(st, "st_dev", 0) or 0),
+                int(getattr(st, "st_ino", 0) or 0))
+    mtime_ns = getattr(st, "st_mtime_ns", None)
+    if mtime_ns is None:
+        mtime_ns = int(st.st_mtime * 1e9)
+    ctime_ns = 0
+    if os.name != "nt":
+        ctime_ns = getattr(st, "st_ctime_ns", None)
+        if ctime_ns is None:
+            ctime_ns = int(st.st_ctime * 1e9)
+    return (*identity, int(st.st_size), int(mtime_ns), int(ctime_ns))
+
+
+def _require_current_input(audio: str | Path, expected: tuple[int, ...]) -> None:
+    try:
+        current = _input_version(audio)
+    except OSError as error:
+        raise AudioChanged("音频文件在分离期间已被删除或替换") from error
+    if current != expected:
+        raise AudioChanged("音频文件在分离期间发生变化，未发布缓存")
+
+
+def _required_demucs_space(duration: float) -> int:
+    """Conservative disk estimate for source WAV, Demucs stems and staging."""
+    # A 44.1 kHz stereo PCM stream is about 176.4 kB/s. Budget six copies for
+    # the converted input, Demucs intermediates, and normalized cache outputs.
+    return max(64 * 1024 ** 2, int(max(0.0, float(duration)) * 44_100 * 2 * 2 * 6))
+
+
+def _is_reparse_point(path: Path) -> bool:
+    """Detect symlinks and Windows junction/reparse directories without following."""
+    try:
+        if path.is_symlink():
+            return True
+        is_junction = getattr(path, "is_junction", None)
+        if callable(is_junction) and is_junction():
+            return True
+        attrs = getattr(path.lstat(), "st_file_attributes", 0)
+        return bool(attrs & getattr(__import__("stat"), "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
 
 
 def _run_process(cmd: list[str], *, timeout: float, env: dict | None = None,
@@ -494,31 +680,78 @@ def _raise_media_error(error: MEDIA.MediaError) -> None:
         raise Cancelled() from error
     if error.code == "timeout":
         raise SeparationTimeout(str(error)) from error
-    detail = f"原生媒体处理失败：{error}"
+    detail = f"原生媒体处理失败 [{error.code}]：{error}"
     if error.diagnostic:
         detail += f" ({error.diagnostic})"
-    raise RuntimeError(detail) from error
+    raise SeparationMediaError(error.code, detail) from error
+
+
+def _publish(directory: Path, meta_path: Path, staged: dict, metadata: dict) -> None:
+    """Publish immutable generation files, then atomically switch meta.json."""
+    directory = _safe_uid_directory(directory)
+    if meta_path.is_symlink() or meta_path.resolve().parent != directory:
+        raise RuntimeError("缓存 meta 路径越界")
+    generation = metadata["cache_generation"]
+    destinations = {
+        "vocals": directory / f"vocals-{generation}.wav",
+        "accompaniment": directory / f"accompaniment-{generation}.wav",
+    }
+    published = []
+    try:
+        if metadata["has_vocals"]:
+            for key in ("vocals", "accompaniment"):
+                source = Path(staged[key])
+                if not source.is_file() or source.stat().st_size <= 0:
+                    raise RuntimeError(f"缓存 staged 文件无效：{key}")
+                os.replace(source, destinations[key])
+                published.append(destinations[key])
+        FS.atomic_write_json(meta_path, metadata, indent=1)
+    except Exception:
+        for path in published:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+        raise
 
 
 def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
     if not installed():
-        raise RuntimeError("未找到可用的 Demucs（full 包内置，thin 可配置外部命令）")
-    d, wav, meta_path = paths(uid)
-    TMP_ROOT.mkdir(parents=True, exist_ok=True)
-    tmp = TMP_ROOT / f"{uid}-{os.getpid()}-{int(time.time() * 1000)}"
-    shutil.rmtree(tmp, ignore_errors=True)
-    tmp.mkdir(parents=True, exist_ok=True)
-    d.mkdir(parents=True, exist_ok=True)
+        if getattr(sys, "frozen", False):
+            raise RuntimeError("当前冻结应用未包含 Demucs，也未找到外部 Demucs。请安装 full 版或设置有效的 MOMO_DEMUCS 路径。")
+        raise RuntimeError("未找到可用的 Demucs；请安装 Demucs 或设置 MOMO_DEMUCS 路径")
     try:
-        env = _model_env()
+        input_version = _input_version(audio)
+    except OSError as error:
+        raise SeparationMediaError("input_missing", "音频文件不存在或不可读取") from error
+    d, _legacy_wav, meta_path = paths(uid)
+    _safe_uid_directory(d, create=True)
+    base_meta = meta(uid)
+    base_generation = (base_meta.get("cache_generation")
+                       if isinstance(base_meta, dict) and base_meta.get("schema") == 2
+                       else None)
+    TMP_ROOT.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix="job-", dir=TMP_ROOT))
+    try:
         media_timeout = float(VC["run_timeout_s"])
         canceled = lambda: _is_canceled(uid, ticket)
+
         try:
-            MEDIA.probe(audio, timeout=media_timeout, cancel_requested=canceled)
+            input_info = MEDIA.probe(audio, timeout=media_timeout, cancel_requested=canceled)
         except MEDIA.MediaError as error:
             _raise_media_error(error)
         if canceled():
             raise Cancelled()
+        required_space = _required_demucs_space(input_info.get("duration", 0))
+        TMP_ROOT.mkdir(parents=True, exist_ok=True)
+        try:
+            free_space = shutil.disk_usage(TMP_ROOT).free
+        except OSError as error:
+            raise SeparationMediaError("insufficient_space", f"无法检查人声分离磁盘空间：{error}") from error
+        if free_space < required_space:
+            mib = (required_space + 1024 ** 2 - 1) // (1024 ** 2)
+            raise SeparationMediaError("insufficient_space", f"人声分离磁盘空间不足（至少需要 {mib} MiB）")
+        _require_current_input(audio, input_version)
 
         demucs_input = tmp / "demucs-input.wav"
         try:
@@ -528,115 +761,246 @@ def _separate(uid: str, audio: str, *, ticket: Ticket | None = None) -> dict:
             _raise_media_error(error)
         if canceled():
             raise Cancelled()
+        if not demucs_input.is_file():
+            raise MEDIA.MediaError("output_failed", "媒体转码未生成 Demucs 输入 WAV")
 
         wait_model_prefetch(cancel_requested=canceled)
         model_repo_args = _bundled_model_repo_args()
-        cmd = _demucs_cmd() + ["--two-stems=vocals", "-n", MODEL, "-o", str(tmp),
-                               *model_repo_args, str(demucs_input)]
-        r = _run_process(cmd, env=env, timeout=float(VC["run_timeout_s"]),
-                         timeout_message="人声分离执行超时", uid=uid, ticket=ticket,
-                         low_priority=True)
-        if _is_canceled(uid, ticket):
+        command = _demucs_cmd() + ["--two-stems=vocals", "-n", MODEL, "-o", str(tmp),
+                                   *model_repo_args, str(demucs_input)]
+        env = _model_env()
+        env["TMPDIR"] = str(tmp)
+        result = _run_process(command, env=env, timeout=float(VC["run_timeout_s"]),
+                              timeout_message="人声分离执行超时", uid=uid,
+                              ticket=ticket, low_priority=True)
+        if canceled():
             raise Cancelled()
-        if r.returncode != 0:
-            raise RuntimeError((r.stderr or r.stdout or "demucs 失败")[-400:])
+        if result.returncode != 0:
+            raise RuntimeError((result.stderr or result.stdout or "demucs 失败")[-400:])
         _model_mark_ready_after_use()
-        src = next(tmp.rglob("vocals.wav"), None) or next(tmp.rglob("vocals.*"), None)
-        if not src:
-            raise RuntimeError("demucs 没有产出 vocals 文件")
 
-        if _is_canceled(uid, ticket):
-            raise Cancelled()
-        staged_wav = tmp / "vocals-16k.wav"
+        raw_vocals = next(tmp.rglob("vocals.wav"), None) or next(tmp.rglob("vocals.*"), None)
+        raw_accompaniment = next(tmp.rglob("no_vocals.wav"), None)
+        if not raw_vocals:
+            raise RuntimeError("demucs 没有产出 vocals 文件")
+        if not raw_accompaniment:
+            raise RuntimeError("demucs 没有产出 no_vocals.wav")
+
+        staged_vocals = tmp / "vocals-16k-mono.wav"
         try:
-            MEDIA.to_wav(src, staged_wav, rate=SAMPLE_RATE, channels=1,
+            MEDIA.to_wav(raw_vocals, staged_vocals, rate=SAMPLE_RATE, channels=1,
                          timeout=media_timeout, cancel_requested=canceled)
         except MEDIA.MediaError as error:
             _raise_media_error(error)
-        if _is_canceled(uid, ticket):
-            raise Cancelled()
-        if not staged_wav.is_file():
-            raise RuntimeError("转 16k 单声道失败")
+        if not staged_vocals.is_file() or staged_vocals.stat().st_size <= 44:
+            raise SeparationMediaError("output_failed", "转 16k 单声道人声失败")
 
-        if _is_canceled(uid, ticket):
+        # Cache contract is 44.1 kHz stereo. Probe first, convert only when
+        # necessary, then probe the completed WAV again; do not compare duration.
+        try:
+            accompaniment_info = MEDIA.probe(
+                str(raw_accompaniment), timeout=media_timeout, cancel_requested=canceled)
+        except MEDIA.MediaError as error:
+            if error.code == "cancelled" or canceled():
+                raise Cancelled() from error
+            if error.code == "timeout":
+                raise SeparationTimeout("伴奏 probe 超时") from error
+            raise SeparationMediaError(error.code, f"伴奏 probe 失败 [{error.code}]: {error}") from error
+        staged_accompaniment = tmp / "accompaniment-44k-stereo.wav"
+        if (int(accompaniment_info["sampleRate"]) == 44_100
+                and accompaniment_info["channels"] == 2):
+            shutil.copyfile(raw_accompaniment, staged_accompaniment)
+        else:
+            try:
+                MEDIA.to_wav(raw_accompaniment, staged_accompaniment, rate=44_100, channels=2,
+                             timeout=media_timeout, cancel_requested=canceled)
+            except MEDIA.MediaError as error:
+                if error.code == "cancelled" or canceled():
+                    raise Cancelled() from error
+                if error.code == "timeout":
+                    raise SeparationTimeout("伴奏转码超时") from error
+                raise SeparationMediaError(error.code, f"伴奏转码失败 [{error.code}]: {error}") from error
+        if not staged_accompaniment.is_file() or staged_accompaniment.stat().st_size <= 44:
+            raise SeparationMediaError("output_failed", "伴奏 WAV 输出无效")
+        try:
+            final_info = MEDIA.probe(
+                str(staged_accompaniment), timeout=media_timeout, cancel_requested=canceled)
+        except MEDIA.MediaError as error:
+            if error.code == "cancelled" or canceled():
+                raise Cancelled() from error
+            if error.code == "timeout":
+                raise SeparationTimeout("伴奏格式校验超时") from error
+            raise SeparationMediaError(error.code, f"伴奏格式校验失败 [{error.code}]: {error}") from error
+        if int(final_info["sampleRate"]) != 44_100 or final_info["channels"] != 2:
+            raise SeparationMediaError("output_failed", "伴奏格式校验失败：需要 44.1kHz 立体声 WAV")
+        if canceled():
             raise Cancelled()
-        stats = analyze(staged_wav)
-        if _is_canceled(uid, ticket):
+
+        stats = analyze(staged_vocals)
+        if canceled():
             raise Cancelled()
         now = int(time.time())
-        m = {"model": MODEL, "created": now, "last_used": now,
-             "duration": stats["duration"], "ratio": stats["ratio"],
-             "floor": stats["floor"], "threshold": stats["threshold"],
-             "has_vocals": stats["ratio"] >= MIN_RATIO}
-        # Cancellation and cache commit share the executor lock: whichever
-        # wins defines the outcome, and an accepted cancel never leaves cache.
+        generation = secrets.token_hex(12)
+        has_vocals = stats["ratio"] >= MIN_RATIO
+        metadata = {"schema": 2, "cache_generation": generation,
+                    "model": MODEL, "created": now, "last_used": now,
+                    "duration": stats["duration"], "ratio": stats["ratio"],
+                    "floor": stats["floor"], "threshold": stats["threshold"],
+                    "has_vocals": has_vocals, "has_accompaniment": has_vocals,
+                    "files": ({"vocals": f"vocals-{generation}.wav",
+                               "accompaniment": f"accompaniment-{generation}.wav"}
+                              if has_vocals else {})}
+        if has_vocals:
+            metadata["accompaniment"] = {
+                "format": "wav", "sample_rate": 44_100, "channels": 2}
+
+        # Metadata is the sole commit point. Serialize publish with cancellation,
+        # cache touches and startup cleanup; CAS prevents stale work overwriting a
+        # generation published since this job began.
         with _lock:
             if ticket and ticket._cancel.is_set():
                 raise Cancelled()
-            if ticket and ticket._begin_commit:
-                ticket._begin_commit()
+            _require_current_input(audio, input_version)
+            if ticket and ticket._begin_commit and ticket._begin_commit() is False:
+                raise Cancelled()
             if ticket and ticket._cancel.is_set():
                 raise Cancelled()
-            if m["has_vocals"]:
-                FS.replace_file(staged_wav, wav)
-            FS.atomic_write_json(meta_path, m, indent=1)
-        return m
+            _require_current_input(audio, input_version)
+            current_meta = meta(uid)
+            current_generation = (current_meta.get("cache_generation")
+                                  if isinstance(current_meta, dict)
+                                  and current_meta.get("schema") == 2 else None)
+            if current_generation != base_generation:
+                raise RuntimeError("人声缓存已被其他任务更新，放弃本次发布")
+            _publish(d, meta_path,
+                     {"vocals": staged_vocals, "accompaniment": staged_accompaniment},
+                     metadata)
+            if ticket:
+                ticket._committed = True
+        return metadata
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def cleanup(protected=None, max_bytes=None) -> dict:
-    """清理 vocals：孤儿、旧 tmp、超出容量时按 last_used 淘汰。"""
-    protected = {str(x) for x in (protected or [])}
-    max_bytes = int(max_bytes if max_bytes is not None else VC.get("max_bytes", 2 * 1024 ** 3))
+    """Prune schema-2 orphan generations, stale jobs, and over-budget cache rows."""
+    protected = {str(value) for value in (protected or [])}
+    max_bytes = int(max_bytes if max_bytes is not None
+                    else VC.get("max_bytes", DEFAULT_MAX_BYTES))
     removed_uids: list[str] = []
     freed = 0
 
+    # Share the executor lock with ensure(), touch, and publish. This keeps a
+    # new ticket from racing startup cleanup while files/manifests are examined.
     with _lock:
-        active = any(t._state["state"] in _ACTIVE for t in _states.values())
-        active_uids = {u for u, t in _states.items()
-                       if t._state["state"] in _ACTIVE}
-    if TMP_ROOT.is_dir() and not active:
-        for p in TMP_ROOT.iterdir():
-            if p.is_dir():
-                shutil.rmtree(p, ignore_errors=True)
+        active_uids = {uid for uid, ticket in _states.items()
+                       if ticket._state["state"] in _ACTIVE}
+        active = bool(active_uids)
+        if TMP_ROOT.is_dir() and not _is_reparse_point(TMP_ROOT) and not active:
+            for item in TMP_ROOT.iterdir():
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item, ignore_errors=True)
 
-    rows: list[tuple[int, int, str, Path]] = []
-    if VOCALS.is_dir():
-        for d in list(VOCALS.iterdir()):
-            if not d.is_dir() or d.name in active_uids:
-                continue
-            wav, mp = d / "vocals.wav", d / "meta.json"
-            if not mp.is_file():
-                shutil.rmtree(d, ignore_errors=True)
-                removed_uids.append(d.name)
-                continue
-            m = FS.read_json(mp, None)
-            if not isinstance(m, dict):
-                shutil.rmtree(d, ignore_errors=True)
-                removed_uids.append(d.name)
-                continue
-            # 纯音乐可以只有 meta；有人声的缓存必须有 wav。
-            if m.get("has_vocals", True) and not wav.is_file():
-                shutil.rmtree(d, ignore_errors=True)
-                removed_uids.append(d.name)
-                continue
-            try:
-                used = int(m.get("last_used") or m.get("created") or 0)
-            except Exception:
-                used = 0
-            size = sum(p.stat().st_size for p in d.rglob("*") if p.is_file())
-            rows.append((used, size, d.name, d, d.name in protected))
+        rows: list[tuple[int, int, str, Path, bool]] = []
+        if VOCALS.is_dir() and not _is_reparse_point(VOCALS):
+            for item in list(VOCALS.iterdir()):
+                if item.name in active_uids or _is_reparse_point(item) or not item.is_dir():
+                    continue
+                try:
+                    directory = _safe_uid_directory(item)
+                except (OSError, RuntimeError):
+                    continue
+                marker = directory / "meta.json"
+                metadata = (FS.read_json(marker, None)
+                            if marker.is_file() and not marker.is_symlink() else None)
 
-    total = sum(x[1] for x in rows)
-    # 先淘汰未保护的旧缓存，再淘汰受保护的；总量仍受 max_bytes 约束。
-    for used, size, uid, d, _is_protected in sorted(rows, key=lambda x: (x[4], x[0])):
-        if total <= max_bytes:
-            break
-        shutil.rmtree(d, ignore_errors=True)
-        total -= size
-        removed_uids.append(uid)
-        freed += size
+                if isinstance(metadata, dict) and metadata.get("schema") == 2:
+                    validity = cache_files(item.name, metadata)
+                    if validity is not None:
+                        current_names = {path.name for path in validity.values()}
+                        # Valid pure-music manifests intentionally name no WAVs.
+                        for path in directory.iterdir():
+                            if _is_reparse_point(path):
+                                continue
+                            name = path.name
+                            generated = ((name.startswith("vocals-")
+                                          or name.startswith("accompaniment-"))
+                                         and name.endswith(".wav"))
+                            if generated and name not in current_names:
+                                try:
+                                    if path.is_file() or path.is_symlink():
+                                        path.unlink()
+                                except OSError:
+                                    pass
+                    # Malformed schema-2 manifests/files are retained for
+                    # accounting/manual repair; do not guess their generation.
+                elif metadata is None:
+                    legacy_wav = directory / "vocals.wav"
+                    if not marker.exists() and not legacy_wav.exists():
+                        # With no manifest and no legacy fixed-name cache, only
+                        # recognized new-format generation files are known
+                        # orphans. Leave unrelated files untouched.
+                        for path in directory.iterdir():
+                            if _is_reparse_point(path):
+                                continue
+                            name = path.name
+                            generated = ((name.startswith("vocals-")
+                                          or name.startswith("accompaniment-"))
+                                         and name.endswith(".wav"))
+                            if generated and (path.is_file() or path.is_symlink()):
+                                try:
+                                    path.unlink()
+                                except OSError:
+                                    pass
+                        try:
+                            if not any(directory.iterdir()):
+                                directory.rmdir()
+                                removed_uids.append(item.name)
+                                continue
+                        except OSError:
+                            pass
+                    # A malformed existing marker and legacy fixed-name files
+                    # are deliberately retained without interpretation.
+                else:
+                    # Old-format metadata is deliberately not interpreted or
+                    # migrated. Its files remain accounted for by normal LRU.
+                    pass
+
+                try:
+                    used = int(metadata.get("last_used") or metadata.get("created") or 0) \
+                        if isinstance(metadata, dict) else 0
+                except (TypeError, ValueError):
+                    used = 0
+                size = 0
+                pending_dirs = [directory]
+                while pending_dirs:
+                    current_dir = pending_dirs.pop()
+                    try:
+                        children = list(current_dir.iterdir())
+                    except OSError:
+                        continue
+                    for path in children:
+                        if _is_reparse_point(path):
+                            continue
+                        try:
+                            info = path.lstat()
+                            if path.is_dir():
+                                pending_dirs.append(path)
+                            elif path.is_file():
+                                size += info.st_size
+                        except OSError:
+                            continue
+                rows.append((used, size, item.name, directory, item.name in protected))
+
+        total = sum(row[1] for row in rows)
+        for _used, size, uid, directory, _is_protected in sorted(
+                rows, key=lambda row: (row[4], row[0])):
+            if total <= max_bytes:
+                break
+            shutil.rmtree(directory, ignore_errors=True)
+            total -= size
+            removed_uids.append(uid)
+            freed += size
 
     diag.log("vocals", f"cleanup removed={len(removed_uids)} freed={freed} total={total}")
     return {"ok": True, "removed": removed_uids, "freed": freed, "total": total}

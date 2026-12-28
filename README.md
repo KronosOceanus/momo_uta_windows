@@ -5,7 +5,7 @@
 <h1 align="center">桃歌 · momo uta</h1>
 
 <p align="center">
-  <strong>v1.6.12</strong>
+  <strong>v1.7.0</strong>
   <br>
 
   日语歌练习神器
@@ -18,7 +18,7 @@
   <br>
   波形图 · 人声分离
   <br>
-  macOS 12+ · Apple Silicon / Intel · Windows 10/11 x64（便携版，需 WebView2 Runtime）
+  Windows 10/11 x64（便携版，需 WebView2 Runtime 和 .NET Framework 4.7.2 或更高版本）
 </p>
 
 <p align="center">
@@ -88,9 +88,9 @@
 ### 人声分离
 
 - 进入 LRC 编辑模式时按需启动
-- 人声任务串行执行，结果缓存
-- `full` 包内置 demucs + torch；macOS full 仍按当前平台 packaging 包含 ffmpeg
-- `thin` 包使用外部 demucs；Windows thin/full 均不随包 FFmpeg，媒体默认走 Media Foundation；需要 media facade 的 fallback/对照时可显式配置绝对路径 `MOMO_FFMPEG` 并设置 `MOMO_MEDIA_BACKEND=auto` 或 `ffmpeg`
+- 播放栏的「伴奏」按钮或 `K` 键可对当前歌曲开启只播伴奏；缓存未命中时先继续播放原曲，分离完成后再切换。
+- 人声分离任务串行执行，同时生成人声和伴奏两条轨道，缓存默认上限为 8 GiB。
+- Windows 只发布 full x64 包，内置 Demucs + Torch；可用 `MOMO_DEMUCS` 显式指定外部 Demucs。媒体处理只使用 Media Foundation native helper，不随包分发 FFmpeg。
 
 ## 安装包
 
@@ -100,8 +100,11 @@
 Apple Silicon：arm64
 Intel：x86_64
 
+macOS 变体：
 thin：播放器 + 歌词 + LRC 编辑
 full：thin + 内置人声分离
+
+Windows 仅提供上文所述 full x64 包。
 ```
 
 当前包为 ad-hoc 签名，未公证。

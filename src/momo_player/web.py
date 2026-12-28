@@ -24,7 +24,12 @@ def _frontend_cfg() -> dict:
             "speed_max": player.get("speed_max"),
         },
         "jobs": dict(CFG.get("jobs") or {}),
-        "vocals": {"auto_start": vocals.get("auto_start", True), "model_prefetch": True},
+        "vocals": {
+            "auto_start": vocals.get("auto_start", True),
+            "model_prefetch": True,
+            "queue_timeout_s": vocals["queue_timeout_s"],
+            "run_timeout_s": vocals["run_timeout_s"],
+        },
     }
 
 
@@ -42,7 +47,12 @@ def page(nonce: str = "") -> str:
     missing = TOOLS.missing_tools()
     tool_warning = ""
     if missing:
-        tool_warning = "缺少外部工具：" + " / ".join(missing) + "。外部媒体解码请设置 MOMO_FFMPEG，人声分离请安装或设置 MOMO_DEMUCS。"
+        hints = {
+            "momo-media": "momo-media（重新安装 Windows 包，或在源码环境构建原生 helper）",
+            "demucs": "Demucs（full 包内置，或安装外部 Demucs 并设置 MOMO_DEMUCS）",
+            "media_backend": "MOMO_MEDIA_BACKEND 无效（Windows 当前仅支持 native）",
+        }
+        tool_warning = "媒体工具配置：" + " / ".join(hints.get(name, name) for name in missing)
     tool_warning = json.dumps(tool_warning).replace("</", "<\\/")
     inject = (f'<script{n}>window.__CFG = {cfg};'
               f'{token_js}'

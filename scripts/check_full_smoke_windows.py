@@ -64,7 +64,20 @@ def main() -> int:
     stems = list(args.output.rglob("vocals.wav"))
     if not stems or stems[0].stat().st_size <= 44:
         raise SystemExit(f"frozen Demucs did not produce a valid vocals.wav; log: {args.log}\n{log[-5000:]}")
-    print(f"Frozen offline HTDemucs smoke passed: {stems[0]} ({stems[0].stat().st_size} bytes)")
+    accompaniment = list(args.output.rglob("no_vocals.wav"))
+    if not accompaniment or accompaniment[0].stat().st_size <= 44:
+        raise SystemExit(
+            f"frozen Demucs did not produce a valid no_vocals.wav; log: {args.log}\n{log[-5000:]}")
+    try:
+        with wave.open(str(accompaniment[0]), "rb") as wav:
+            rate, channels = wav.getframerate(), wav.getnchannels()
+    except (OSError, wave.Error) as exc:
+        raise SystemExit(f"frozen Demucs accompaniment stem is not readable WAV: {exc}") from exc
+    if rate != 44100 or channels != 2:
+        raise SystemExit(
+            f"frozen Demucs accompaniment stem is not 44.1k stereo: {rate} Hz / {channels} ch")
+    print(f"Frozen offline HTDemucs smoke passed: {stems[0]} ({stems[0].stat().st_size} bytes), "
+          f"accompaniment {accompaniment[0].name} ({accompaniment[0].stat().st_size} bytes, {rate} Hz / {channels} ch)")
     return 0
 
 

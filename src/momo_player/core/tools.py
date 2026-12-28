@@ -49,13 +49,7 @@ def _is_executable(path: Path) -> bool:
 
 
 def find_tool(name: str, env: str | None = None) -> str | None:
-    """Find a tool; FFmpeg is a strict, explicit external-only exception."""
-    if name.casefold() == "ffmpeg":
-        from .media import MediaError, ffmpeg_path
-        try:
-            return ffmpeg_path()
-        except MediaError:
-            return None
+    """Find a configured tool, then packaged or locally installed candidates."""
     if env:
         value = os.environ.get(env)
         if value:
@@ -72,7 +66,7 @@ def find_tool(name: str, env: str | None = None) -> str | None:
 
 
 def demucs_available() -> bool:
-    """full 包内置 Demucs，或 thin/开发环境使用外部 Demucs。"""
+    """Demucs is bundled in full; external MOMO_DEMUCS remains supported."""
     if find_tool("demucs", "MOMO_DEMUCS"):
         return True
     try:
@@ -81,11 +75,22 @@ def demucs_available() -> bool:
         return False
 
 
+def selected_media_backend() -> str:
+    value = os.environ.get("MOMO_MEDIA_BACKEND", "native").strip().lower()
+    if value != "native":
+        raise ValueError("MOMO_MEDIA_BACKEND only supports native; ffmpeg and auto are not supported")
+    return "native"
+
+
 def missing_tools() -> list[str]:
     missing = []
-    if os.environ.get("MOMO_MEDIA_BACKEND", "native").strip().lower() in {"auto", "ffmpeg"} \
-            and not find_tool("ffmpeg", "MOMO_FFMPEG"):
-        missing.append("ffmpeg")
+    try:
+        selected_media_backend()
+    except ValueError:
+        missing.append("media_backend")
+    from .media import media_path
+    if not media_path():
+        missing.append("momo-media")
     if not demucs_available():
         missing.append("demucs")
     return missing

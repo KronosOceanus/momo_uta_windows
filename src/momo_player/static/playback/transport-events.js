@@ -4,8 +4,8 @@ import {speedLabel} from './player.js';
 export function createTransportEvents({
   audio, controller,
   player: {
-    playingUid, playingItem, rate, playMode, idxAt, highlight, commitAudio, playFromStart,
-    togglePlayPause, syncPlayBtn, paintTransport, paintTicks, seekToClientX, closeValueMenu,
+    playingUid, sourceGeneration, playingItem, rate, playMode, idxAt, highlight, commitAudio, playFromStart,
+     togglePlayPause, syncPlayBtn, paintTransport, paintTicks, refreshPlayingTimeline, reconcileLoop, seekToClientX, seekPlayback, seekBy, closeValueMenu,
     applySpeed, openKeyPicker, openSpeedPicker, setKeyUI, setSpeedUI, stepPlaying, stepSong, toggleLineLoop,
   },
   viewedSong, readerLines, viewMode, currentLine, resetReaderScroll, waveformHasData, drawWave, done,
@@ -14,21 +14,30 @@ export function createTransportEvents({
   schedule = (fn, delay) => setTimeout(fn, delay),
   createInputEvent = () => new Event('input'),
 }) {
+ const seek=seekPlayback || (async()=>false);
+ const relativeSeek=seekBy || (async()=>false);
 function bindTransport(){
-  const seek=document.getElementById('seek');
+  const seekBar=document.getElementById('seek');
   let dragging=false;
-  seek.addEventListener('mousedown', e=>{ dragging=true; seekToClientX(e.clientX); });
+  seekBar.addEventListener('mousedown', e=>{ dragging=true; seekToClientX(e.clientX); });
   document.addEventListener('mousemove', e=>{ if(dragging) seekToClientX(e.clientX); });
   document.addEventListener('mouseup', ()=>{ dragging=false; });
   document.getElementById('play2').onclick=()=>togglePlayPause();
   document.getElementById('back10').onclick=()=>{ if(playingUid()===null) return;
-    controller.seekSong(Math.max(0, controller.currentSongTime()-10)); };
+    relativeSeek(-10); };
   document.getElementById('fwd10').onclick=()=>{ if(playingUid()===null) return;
-    controller.seekSong(Math.min(controller.duration(), controller.currentSongTime()+10)); };
+    relativeSeek(10); };
   document.getElementById('volume').oninput=e=>{ const v=controller.setVolume(e.target.value); controller.setMuted(v===0); paintTransport(); };
   document.getElementById('mute').onclick=()=>{ controller.toggleMuted(); paintTransport(); };
-  ['timeupdate','loadedmetadata','durationchange','play','pause','volumechange'].forEach(ev=>
-    audio.addEventListener(ev, ()=>{ paintTransport(); if(ev==='loadedmetadata') paintTicks(); }));
+   ['timeupdate','loadedmetadata','play','pause','volumechange'].forEach(ev=>
+     audio.addEventListener(ev, ()=>paintTransport()));
+   audio.addEventListener('durationchange', ()=>{
+     paintTransport();
+     controller.markSourceMetadata?.(sourceGeneration?.(),audio.duration);
+     refreshPlayingTimeline?.({uid:playingUid(),reason:'durationchange'});
+     reconcileLoop?.();
+     paintTicks();
+   });
 }
 function initRate(){
   const el=document.getElementById('rate');
@@ -42,6 +51,11 @@ function initRate(){
 
 function bindAudioState(){
   audio.onloadedmetadata=()=>{
+    controller.markSourceMetadata?.(sourceGeneration?.(),audio.duration);
+    refreshPlayingTimeline?.({uid:playingUid(),reason:'loadedmetadata'});
+    reconcileLoop?.();
+    paintTicks();
+    if(controller.isSourceTransitioning?.()) return;
     const song=viewedSong();
     if(!song || String(playingUid())!==String(song.uid)) return;
     const lines=readerLines();
@@ -81,6 +95,10 @@ function bindMainControls(){
   });
   ['play','pause','emptied','loadstart','ended','waiting'].forEach(ev=>audio.addEventListener(ev, syncPlayBtn));
   audio.addEventListener('error', ()=>{
+    controller.syncNativePlaybackIntent?.('error');
+    // A failed native command can emit error and reject its promise. The
+    // current source-switch owner reports the single final outcome.
+    if(controller.isSourceTransitioning?.()) return;
     const song=playingItem();
     if(!song || playingUid()==null) return;
     reportClientError?.('audio_error',
@@ -137,12 +155,17 @@ function bindSongModes(){
 
 function bindEnded(){
   audio.addEventListener('ended', () => {
+    controller.syncNativePlaybackIntent?.('ended');
     const endedUid = playingUid();
     if(endedUid == null) return;
+    const endedGeneration = sourceGeneration?.();
+    const endedSource = audio.src;
     schedule(async () => {
-      if(String(playingUid()) !== String(endedUid)) return;
+      if(String(playingUid()) !== String(endedUid)
+          || sourceGeneration?.() !== endedGeneration
+          || audio.src !== endedSource) return;
       if(playMode() === 'one'){
-        controller.seekSong(0).then(()=>controller.play()).catch(()=>{});
+        seek(0).then(()=>controller.play()).catch(()=>{});
         return;
       }
       await stepSong(1);

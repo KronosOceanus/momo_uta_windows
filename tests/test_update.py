@@ -37,13 +37,17 @@ class TestUpdateCheck(unittest.TestCase):
 
     def test_new_release_is_reported(self):
         payload = {
-            "tag_name": f"v{NEWER}",
+            "tag_name": f"v{NEWER}-win",
             "html_url": f"https://github.com/KronosOceanus/momo_uta/releases/tag/v{NEWER}",
             "body": "修复内容\n第二行",
             "published_at": "2026-12-07T00:00:00Z",
         }
-        with patch.object(update.urllib.request, "urlopen", return_value=Response(payload)):
+        with patch.object(update.urllib.request, "urlopen", return_value=Response(payload)) as request:
             result = update.check_update(force=True)
+        self.assertEqual(request.call_args.args[0].full_url,
+                         "https://api.github.com/repos/KronosOceanus/momo_uta_windows/releases/latest")
+        self.assertEqual(result["url"],
+                         f"https://github.com/KronosOceanus/momo_uta_windows/releases/tag/v{NEWER}-win")
         self.assertTrue(result["ok"])
         self.assertTrue(result["has_update"])
         self.assertEqual((result["current"], result["latest"]), (__version__, NEWER))
@@ -51,14 +55,18 @@ class TestUpdateCheck(unittest.TestCase):
 
     def test_same_release_is_current(self):
         payload = {
-            "tag_name": f"v{__version__}",
-            "html_url": f"https://github.com/KronosOceanus/momo_uta/releases/tag/v{__version__}",
+            "tag_name": f"v{__version__}-win",
             "body": "",
         }
         with patch.object(update.urllib.request, "urlopen", return_value=Response(payload)):
             result = update.check_update(force=True)
         self.assertTrue(result["ok"])
         self.assertFalse(result["has_update"])
+
+    def test_non_windows_tag_is_rejected(self):
+        for tag in (f"v{NEWER}", f"v{NEWER}-win-rc1", f"v{NEWER}-win/extra"):
+            with self.subTest(tag=tag), patch.object(update, "_request", return_value={"tag_name": tag}):
+                self.assertFalse(update.check_update(force=True)["ok"])
 
     def test_network_failure_is_reported(self):
         with patch.object(update.urllib.request, "urlopen", side_effect=OSError("offline")):
@@ -68,7 +76,7 @@ class TestUpdateCheck(unittest.TestCase):
 
     def test_cached_result_is_reused_without_force(self):
         payload = {
-            "tag_name": f"v{NEWER}",
+            "tag_name": f"v{NEWER}-win",
             "html_url": f"https://github.com/KronosOceanus/momo_uta/releases/tag/v{NEWER}",
             "body": "",
         }

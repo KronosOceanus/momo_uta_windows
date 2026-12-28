@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 momo uta 本身使用 MIT License。  
-Windows 发行包使用 Media Foundation 原生媒体 helper，不包含 FFmpeg executable、FFmpeg 动态库或 FFmpeg license file。`MOMO_FFMPEG` 只用于用户自行配置的 bundle 外部 fallback，不随本项目分发。
+Windows 发行包使用 Media Foundation 原生媒体 helper，不包含 FFmpeg executable、FFmpeg 动态库或 FFmpeg license file；Windows 媒体后端不支持外部 FFmpeg 配置。
 
 ## FFmpeg（macOS full）
 

@@ -1,8 +1,8 @@
 /* 应用内快捷键分发。全局媒体键由桌面宿主处理。 */
 export function mountShortcuts({
-  playingUid, speedValues, currentSongTime, duration, seekSong, viewMode,
+  playingUid, speedValues, seekBy, viewMode,
   editorLocked, saveDraft, persistLyrics, selectAll, redo, undo, stepSong,
-  togglePlayPause, toggleMuted, paintTransport, key, applyKey, addRow, deleteRows,
+  togglePlayPause, toggleMuted, toggleAccompaniment, paintTransport, key, applyKey, addRow, deleteRows,
 }) {
 
 function helpEl(){
@@ -24,6 +24,7 @@ function helpEl(){
       [combo('[') + sep + combo(']'), '速度 − / +'],
       [k('-') + sep + k('='), '降 / 升 key'],
       [k('L'), '单句循环'],
+      [k('K'), '伴奏开关'],
       [combo('Shift','L'), '播放模式'],
     ]],
     ['LRC 编辑', [
@@ -68,6 +69,10 @@ function isTyping(t){
 function isButton(t){
   return !!t && (t.tagName||'').toUpperCase()==='BUTTON';
 }
+function plainLetter(e, letter){
+  return !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+    && String(e.key||'').toLowerCase()===letter;
+}
 function speed(delta){
   if(playingUid() == null) return;
   const el=document.getElementById('rate'); if(!el) return;
@@ -84,9 +89,7 @@ function speed(delta){
 }
 function seek(delta){
   if(playingUid() == null) return;
-  const cur=currentSongTime();
-  const dur=duration();
-  seekSong(Math.max(0, Math.min(dur||0, cur+delta)));
+  seekBy(delta);
 }
 
 function onKeyDown(e){
@@ -97,7 +100,7 @@ function onKeyDown(e){
 
   if(e.key==='Escape'){ closeHelp(); return; }
   if(e.key==='?' || ((e.key==='/' || e.code==='Slash' || e.keyCode===191) && e.shiftKey)){
-    e.preventDefault(); toggleHelp(); return;
+    e.preventDefault(); if(!e.repeat) toggleHelp(); return;
   }
   // 组合键先于 isButton：点过播放按钮后焦点仍在按钮上时，Cmd+S 也要能用。
   if(e.metaKey || e.ctrlKey){
@@ -121,7 +124,13 @@ function onKeyDown(e){
     || e.code === 'Minus' || e.code === 'Equal'
     || e.code === 'BracketLeft' || e.code === 'BracketRight';
   if(isButton(t) && !passthrough) return;
-  if(e.key==='b' || e.key==='B'){
+  if(plainLetter(e,'k')){
+    e.preventDefault();
+    if(!e.repeat && playingUid()!=null) toggleAccompaniment?.();
+    return;
+  }
+  if(plainLetter(e,'b')){
+    if(e.repeat) return;
     const back=document.getElementById('backplaying');
     if(back && !back.hidden){ e.preventDefault(); back.click(); }
     return;
@@ -135,13 +144,13 @@ function onKeyDown(e){
     e.preventDefault(); seek(e.key==='ArrowLeft'?-10:10); return;
   }
   if(e.key===' ' || e.code==='Space'){
-    e.preventDefault(); togglePlayPause(); return;
+    e.preventDefault(); if(e.repeat || e.shiftKey) return; togglePlayPause(); return;
   }
   if(e.key==='ArrowLeft'){ e.preventDefault(); document.getElementById('prev').click(); return; }
   if(e.key==='ArrowRight'){ e.preventDefault(); document.getElementById('next').click(); return; }
-  if(e.key==='m' || e.key==='M'){ e.preventDefault(); toggleMuted(); paintTransport(); return; }
-  if(e.key==='['){ e.preventDefault(); speed(-1); return; }
-  if(e.key===']'){ e.preventDefault(); speed(1); return; }
+  if(plainLetter(e,'m')){ e.preventDefault(); if(e.repeat) return; toggleMuted(); paintTransport(); return; }
+  if(e.key==='['){ e.preventDefault(); if(e.repeat) return; speed(-1); return; }
+  if(e.key===']'){ e.preventDefault(); if(e.repeat) return; speed(1); return; }
   const keyDown = (e.key === '-' || e.code === 'Minus') && !e.shiftKey;
   const keyUp = e.key === '=' || e.key === '+' || e.code === 'Equal';
   if(keyDown || keyUp){
@@ -151,8 +160,9 @@ function onKeyDown(e){
     applyKey((key() || 0) + (keyUp ? 1 : -1));
     return;
   }
-  if(e.key==='l' || e.key==='L'){
+  if((e.key==='l' || e.key==='L') && !e.altKey && !e.ctrlKey && !e.metaKey){
     e.preventDefault();
+    if(e.repeat) return;
     if(e.shiftKey) document.getElementById('songloop').click();
     else document.getElementById('loop').click();
     return;
@@ -160,7 +170,7 @@ function onKeyDown(e){
   if(viewMode()==='lrc' && !editorLocked()){
     if(e.key==='Enter'){ e.preventDefault(); addRow(); return; }
     if(e.key==='Delete' || e.key==='Backspace'){ e.preventDefault(); deleteRows(); return; }
-    if(e.key==='t' || e.key==='T'){ e.preventDefault(); document.getElementById('lrctrans').click(); return; }
+    if(plainLetter(e,'t')){ e.preventDefault(); if(e.repeat) return; document.getElementById('lrctrans').click(); return; }
   }
 }
 document.addEventListener('keydown', onKeyDown);

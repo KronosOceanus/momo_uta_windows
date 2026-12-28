@@ -65,21 +65,20 @@ node --experimental-vm-modules --test tests/*.test.cjs
 cmake -S native/momo-audio-win -B build/momo-audio-win-ci -A x64 "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 cmake --build build/momo-audio-win-ci --config Release --parallel
 
-# 打包（ZIP，thin 或 full）
-.\packaging\build.ps1 -Variant thin
+# 本机打包：默认要求工作树干净。-AllowDirty 只用于本机试包，不可通过发布校验。
 .\packaging\build.ps1 -Variant full
-# -Clean 清理构建中间物；-SkipNative 复用已有 dist\native 下两个 helper（缺一个即拒绝）
+# -Clean 清理构建中间物；-SkipNative 仅限本机复用 dist\native 中两项 helper（缺一个即拒绝）
 
-# 清理旧产物（只清 dist\win64 生成物，保护 native/build/cache/state）
-.\packaging\clean-dist.ps1 -Variant thin|full|all [-WhatIf]
+# 清理旧产物（只清 dist\win64 生成物，保护 native/build/cache/state；默认清 full app 目录 + 当前版本 ZIP/checksum）
+.\packaging\clean-dist.ps1 [-ArchivesOnly] [-WhatIf]
 
 # 包校验
-$env:MOMO_VARIANT = 'thin'; python scripts\check_release_windows.py
+$env:MOMO_VARIANT = 'full'; python scripts\check_release_windows.py
 ```
 
 运行依赖：Python 3.12、pywebview 6.2.1、pythonnet、Microsoft Edge WebView2 Runtime。前端是原生 ES modules，没有构建步骤。
 
-用户机器运行前提：Windows 10/11 x64、Microsoft Edge WebView2 Runtime、.NET Framework 4.7.2 或更高版本（推荐 4.8；Win10 1803+ / Win11 自带）。pywebview 在 Windows 上经 pythonnet 走 .NET Framework；下载的 ZIP 解压后文件带 `Zone.Identifier` 时 .NET 会拒绝加载 `Python.Runtime.dll`，所以冻结包启动时会自动清理解压目录中的该标记（只对 frozen 生效），并在此之前通过 `import clr` 做预检，失败时提示 .NET/文件完整性而不是误报 WebView2 缺失。
+用户机器运行前提：Windows 10/11 x64、Microsoft Edge WebView2 Runtime、.NET Framework 4.7.2 或更高版本（推荐 4.8）。pywebview 在 Windows 上经 pythonnet 使用 .NET Framework。冻结包先清理解压目录的 `Zone.Identifier`（仅 frozen 生效），初始化日志和同步准备数据后，再用 `import clr` 预检。预检通过才启动 HTTP 服务和模型预取；失败时提示检查 .NET 或文件完整性，不误报 WebView2 缺失。
 
 测试里的 opt-in 集成项（真实声卡播放、MF 协议矩阵、真实 Demucs 推理）需要各自的环境变量，默认跳过，详见 `tests/` 顶部的 skip 条件。
 
@@ -88,9 +87,8 @@ $env:MOMO_VARIANT = 'thin'; python scripts\check_release_windows.py
 ```text
 播放             native\momo-audio.exe（进程内 Media Foundation SourceReader + SoundTouch + WASAPI）
 波形/probe/转码   native\momo-media.exe（pcm / wav / probe 三个子命令）
-MOMO_MEDIA_BACKEND=native（默认）/ auto / ffmpeg
-   auto 只在原生明确返回 unsupported_format 时回退，且必须显式设置 MOMO_FFMPEG（bundle 外绝对 .exe 路径）
-thin / full       都不随包 FFmpeg；包校验脚本会拒绝包内出现 ffmpeg/ffprobe/avcodec 等文件
+MOMO_MEDIA_BACKEND=native（唯一支持值；auto / ffmpeg 会被拒绝）
+full              不随包 FFmpeg；波形、probe 与转码只使用 native\\momo-media.exe
 full              含 CPU Torch + Demucs 代码，不随包 HTDemucs 权重
   权重首次启动后后台预取到 STATE_DATA\cache\huggingface（开发为 momo uta dev）
   TORCH_HOME / HF_HOME / HF_HUB_CACHE 固定到 STATE_DATA\cache；冷缓存首次下载需要联网

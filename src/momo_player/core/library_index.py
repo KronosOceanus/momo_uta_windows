@@ -59,7 +59,7 @@ def get(path: str | Path) -> dict | None:
     p = Path(path)
     try:
         st = p.stat()
-    except Exception:
+    except OSError:
         return None
     with _lock:
         rec = _load().get(_path_key(p))
@@ -73,7 +73,7 @@ def put(entry: dict) -> None:
     p = Path(entry.get("file") or "")
     try:
         st = p.stat()
-    except Exception:
+    except OSError:
         return
     rec = {k: entry.get(k) for k in _FIELDS if k in entry}
     rec.update({"size": st.st_size, "mtime": st.st_mtime})
@@ -143,6 +143,6 @@ def flush() -> bool:
                                          "records": recs}, indent=None)
             _dirty = False
             return True
-        except Exception as e:
+        except (OSError, TypeError, ValueError) as e:
             diag.log("library", f"index flush failed: {e}")
             return False

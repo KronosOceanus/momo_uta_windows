@@ -36,7 +36,7 @@ def _source_version() -> str:
             if f.is_file():
                 h.update(f.read_bytes())
         return h.hexdigest()[:12]
-    except Exception:
+    except (OSError, ImportError, AttributeError):
         return "1"
 
 
@@ -89,12 +89,12 @@ def line_fields(text: str, stored=None) -> dict:
         raw = json.loads(p.read_text(encoding="utf-8"))
         if _valid(raw):
             return dict(raw["fields"])
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         pass
     fields = dict(_memory(key, text, sj))
     try:
         _atomic_json(p, {"v": VERSION, "fields": fields})
-    except Exception:
+    except OSError:
         pass
     return fields
 

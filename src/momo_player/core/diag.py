@@ -23,12 +23,14 @@ def _write(line: str) -> None:
             _WRITER(line)
             return
         except Exception:
+            # The shared logger is optional and must not break fallback logging.
             pass
     try:
         LOG.parent.mkdir(parents=True, exist_ok=True)
         with LOG.open("a", encoding="utf-8") as fh:
             fh.write(line)
     except Exception:
+        # The fallback sink itself is best-effort and must never recurse.
         pass
 
 
@@ -43,4 +45,5 @@ def exception(category: str, exc: BaseException, **context) -> None:
         head = f"{type(exc).__name__}: {exc}"
         log(category, (head + "\n" + traceback.format_exc() + (ctx and ("\n" + ctx))).rstrip())
     except Exception:
+        # Diagnostic output must not mask the original exception being reported.
         pass

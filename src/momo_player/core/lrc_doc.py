@@ -44,7 +44,7 @@ def _split_nhlrc(text: str) -> tuple[str, dict | None]:
             body = "\n".join(lines[:i]).rstrip() + "\n"
             try:
                 tail = json.loads("\n".join(lines[i + 1:]) or "{}")
-            except Exception:
+            except json.JSONDecodeError:
                 return body, None
             return body, tail if isinstance(tail, dict) else None
     return text, None

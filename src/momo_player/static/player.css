@@ -83,6 +83,11 @@ main{flex:1;display:flex;flex-direction:column;min-width:0}
 .bar2 .song1,.bar2 .song2,.bar2 .song3{grid-row:2;justify-self:start}
 .bar2 .pickpair{justify-self:end;grid-column:5;grid-row:2;display:flex;gap:6px;align-items:center}
 .bar2 .valpick{min-width:4.8em;text-align:center;padding:5px 10px;font-variant-numeric:tabular-nums}
+.bar2 .valpick.accompaniment{min-width:7.2em}
+@media (max-width:1120px){
+  .bar2{grid-template-rows:auto auto auto}
+  .bar2 .pickpair{grid-column:1 / -1;grid-row:3;justify-self:end}
+}
 .valmenu{position:fixed;z-index:10000;min-width:0;max-width:calc(100vw - 16px);max-height:min(220px,calc(100vh - 16px));overflow:auto;
   box-sizing:border-box;
   padding:4px;border:1px solid var(--line-strong);border-radius:9px;background:var(--panel);

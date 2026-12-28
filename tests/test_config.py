@@ -2,7 +2,9 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from momo_player import web
 from momo_yomi import config as YC
 from momo_yomi.config import CFG
 
@@ -19,6 +21,15 @@ class TestConfig(unittest.TestCase):
     def test_vocals_timeouts(self):
         self.assertGreater(CFG["vocals"]["queue_timeout_s"], 0)
         self.assertGreater(CFG["vocals"]["run_timeout_s"], 0)
+
+    def test_frontend_gets_configured_vocals_timeouts_without_private_keys(self):
+        values = {"queue_timeout_s": 840, "run_timeout_s": 1250,
+                  "auto_start": False, "some_private_path": "X:/private"}
+        with patch.object(web, "CFG", {"vocals": values}):
+            self.assertEqual(web._frontend_cfg()["vocals"], {
+                "queue_timeout_s": 840, "run_timeout_s": 1250,
+                "auto_start": False, "model_prefetch": True,
+            })
 
     def test_runtime_limits_are_configurable(self):
         self.assertGreater(CFG["library"]["max_import_paths"], 0)
@@ -76,6 +87,9 @@ class TestConfig(unittest.TestCase):
             {"http": {"timeout_s": -1}},
             {"jobs": {"max_active": 0}},
             {"vocals": {"max_bytes": 0}},
+            {"vocals": {"queue_timeout_s": float("nan")}},
+            {"vocals": {"run_timeout_s": float("inf")}},
+            {"vocals": {"run_timeout_s": 10**400}},
             {"app": {"log_keep_files": 0}},
         ]
         old = YC.LOCAL_CONFIG_WARNING

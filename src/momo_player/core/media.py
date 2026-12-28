@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import math
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -16,6 +15,7 @@ from typing import TypedDict
 from momo_yomi.paths import BUNDLE
 
 from .platform_win import console as win_console
+from .tools import selected_media_backend
 
 _MAX_ERROR_BYTES = 64 * 1024
 _MAX_PROBE_BYTES = 16 * 1024
@@ -44,49 +44,11 @@ class MediaError(RuntimeError):
 
 
 def backend() -> str:
-    """Return the configured backend; native remains the fail-closed default."""
-    value = os.environ.get("MOMO_MEDIA_BACKEND", "native").strip().lower()
-    if value not in {"native", "auto", "ffmpeg"}:
-        raise MediaError("invalid_args", "MOMO_MEDIA_BACKEND 必须是 native、auto 或 ffmpeg")
-    return value
-
-
-def _is_within(path: Path, parent: Path) -> bool:
+    """Return native only; legacy external modes fail closed."""
     try:
-        path.relative_to(parent.resolve())
-        return True
-    except (OSError, ValueError):
-        return False
-
-
-def ffmpeg_path() -> str:
-    """Resolve only an explicit, absolute, bundle-external FFmpeg executable."""
-    configured = os.environ.get("MOMO_FFMPEG")
-    if not configured:
-        raise MediaError("media_missing", "需要显式设置 bundle 外部的 MOMO_FFMPEG")
-    candidate = Path(configured).expanduser()
-    if not candidate.is_absolute():
-        raise MediaError("invalid_args", "MOMO_FFMPEG 必须是绝对路径")
-    try:
-        resolved = candidate.resolve(strict=True)
-    except (OSError, RuntimeError) as exc:
-        raise MediaError("media_missing", "MOMO_FFMPEG 指向的文件不存在") from exc
-    if not resolved.is_file():
-        raise MediaError("media_missing", "MOMO_FFMPEG 不是文件")
-    if os.name == "nt":
-        if resolved.suffix.lower() != ".exe":
-            raise MediaError("invalid_args", "Windows MOMO_FFMPEG 必须指向 .exe 文件")
-    elif not os.access(resolved, os.X_OK):
-        raise MediaError("invalid_args", "MOMO_FFMPEG 不可执行")
-
-    bundled_roots: list[Path] = []
-    if getattr(sys, "frozen", False):
-        bundled_roots.extend((BUNDLE, Path(sys.executable).resolve().parent))
-    configured_absolute = Path(os.path.abspath(candidate))
-    if any(_is_within(path, root) for path in (configured_absolute, resolved)
-           for root in bundled_roots):
-        raise MediaError("invalid_args", "MOMO_FFMPEG 不得指向应用包内文件")
-    return str(resolved)
+        return selected_media_backend()
+    except ValueError as exc:
+        raise MediaError("invalid_args", str(exc)) from exc
 
 
 def media_path() -> str | None:
@@ -136,36 +98,15 @@ def start_pcm(path: str | os.PathLike[str], rate: int, *,
               stderr=subprocess.PIPE, timeout: float = 10,
               cancel_requested=lambda: False) -> subprocess.Popen:
     """Start PCM streaming; the caller must drain stdout and configured stderr."""
+    backend()
     if type(rate) is not int or not 8_000 <= rate <= 192_000:
         raise MediaError("invalid_args", "PCM 采样率无效")
     _validate_timeout(timeout)
     if cancel_requested():
         raise MediaError("cancelled", "PCM 流启动已取消")
-    mode = backend()
     source = str(Path(path).absolute())
-    if mode == "ffmpeg":
-        return _start_ffmpeg_pcm(source, rate, stderr=stderr)
-    if mode == "auto":
-        try:
-            _probe_native(source, timeout=timeout, cancel_requested=cancel_requested)
-        except MediaError as error:
-            if error.code != "unsupported_format":
-                raise
-            if cancel_requested():
-                raise MediaError("cancelled", "PCM 流启动已取消") from error
-            return _start_ffmpeg_pcm(source, rate, stderr=stderr)
-    if cancel_requested():
-        raise MediaError("cancelled", "PCM 流启动已取消")
     command = _command("pcm", "--input", source, "--rate", str(rate),
                        "--channels", "1", "--format", "s16le")
-    return _spawn(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                  stderr=stderr, bufsize=0)
-
-
-def _start_ffmpeg_pcm(source: str, rate: int, *, stderr=subprocess.PIPE) -> subprocess.Popen:
-    command = [ffmpeg_path(), "-nostdin", "-hide_banner", "-loglevel", "error",
-               "-i", source, "-map", "0:a:0", "-vn", "-ac", "1", "-ar", str(rate),
-               "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"]
     return _spawn(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                   stderr=stderr, bufsize=0)
 
@@ -206,79 +147,6 @@ def _terminate(proc) -> None:
     except subprocess.TimeoutExpired:
         proc.kill()
         proc.wait()
-
-
-def _run_ffmpeg(command: list[str], *, timeout: float,
-                cancel_requested=lambda: False) -> bytes:
-    _validate_timeout(timeout)
-    if cancel_requested():
-        raise MediaError("cancelled", "外部 FFmpeg 处理已取消")
-    with tempfile.TemporaryFile() as err_file:
-        proc = _spawn(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                      stderr=err_file, bufsize=0)
-        deadline = time.monotonic() + timeout
-        try:
-            while proc.poll() is None:
-                if cancel_requested():
-                    _terminate(proc)
-                    raise MediaError("cancelled", "外部 FFmpeg 处理已取消")
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    _terminate(proc)
-                    raise MediaError("timeout", "外部 FFmpeg 处理超时")
-                try:
-                    proc.wait(timeout=min(0.05, remaining))
-                except subprocess.TimeoutExpired:
-                    continue
-            if cancel_requested():
-                raise MediaError("cancelled", "外部 FFmpeg 处理已取消")
-            err_file.seek(0, os.SEEK_END)
-            size = err_file.tell()
-            err_file.seek(max(0, size - _MAX_ERROR_BYTES))
-            stderr = err_file.read(_MAX_ERROR_BYTES)
-            if proc.returncode:
-                detail = stderr.decode("utf-8", "replace")[-4000:]
-                raise MediaError("decode_failed", "外部 FFmpeg 媒体处理失败", detail)
-            return stderr
-        finally:
-            if proc.poll() is None:
-                _terminate(proc)
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait()
-
-
-def _probe_ffmpeg(src: str | os.PathLike[str], *, timeout: float,
-                  cancel_requested=lambda: False) -> ProbeResult:
-    executable = ffmpeg_path()
-    command = [executable, "-nostdin", "-hide_banner", "-i", str(Path(src).absolute()),
-               "-map", "0:a:0", "-frames:a", "1", "-f", "null", "-"]
-    detail = _run_ffmpeg(command, timeout=timeout, cancel_requested=cancel_requested)
-    text = detail.decode("utf-8", "replace")
-    duration = re.search(r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text)
-    audio = re.search(r"Audio:[^\r\n]*", text, re.IGNORECASE)
-    if not duration or not audio:
-        raise MediaError("decode_failed", "外部 FFmpeg 无法解析音频流", text[-4000:])
-    seconds = int(duration.group(1)) * 3600 + int(duration.group(2)) * 60 + float(duration.group(3))
-    line = audio.group(0)
-    rate_match = re.search(r"(\d+)\s*Hz", line, re.IGNORECASE)
-    channels_match = re.search(r"\b(\d+)\s+channels?\b", line, re.IGNORECASE)
-    if re.search(r"\bmono\b", line, re.IGNORECASE):
-        channels = 1
-    elif re.search(r"\bstereo\b", line, re.IGNORECASE):
-        channels = 2
-    elif channels_match:
-        channels = int(channels_match.group(1))
-    else:
-        layout = re.search(r"\b(\d+(?:\.\d+)?)(?:\([^)]*\))?\s*,", line)
-        layouts = {"2.1": 3, "3.0": 3, "3.1": 4, "4.0": 4, "4.1": 5,
-                   "5.0": 5, "5.1": 6, "6.1": 7, "7.1": 8}
-        channels = layouts.get(layout.group(1)) if layout else None
-    if (not math.isfinite(seconds) or seconds <= 0 or not rate_match or
-            channels is None or channels < 1):
-        raise MediaError("decode_failed", "外部 FFmpeg 音频元数据无效", text[-4000:])
-    return {"duration": float(seconds), "sampleRate": float(rate_match.group(1)),
-            "channels": channels}
 
 
 def _validate_timeout(timeout: float) -> None:
@@ -342,26 +210,19 @@ def _probe_native(src: str | os.PathLike[str], *, timeout: float = 10,
 
 def probe(src: str | os.PathLike[str], *, timeout: float = 10,
           cancel_requested=lambda: False) -> ProbeResult:
+    backend()
     _validate_timeout(timeout)
-    mode = backend()
-    if mode == "ffmpeg":
-        return _probe_ffmpeg(src, timeout=timeout, cancel_requested=cancel_requested)
-    try:
-        return _probe_native(src, timeout=timeout, cancel_requested=cancel_requested)
-    except MediaError as error:
-        if mode != "auto" or error.code != "unsupported_format":
-            raise
-    return _probe_ffmpeg(src, timeout=timeout, cancel_requested=cancel_requested)
+    return _probe_native(src, timeout=timeout, cancel_requested=cancel_requested)
 
 
 def to_wav(src: str | os.PathLike[str], dst: str | os.PathLike[str], *,
            rate: int = 44_100, channels: int = 2, timeout: float = 60,
            cancel_requested=lambda: False) -> None:
+    backend()
     if (type(rate) is not int or not 8_000 <= rate <= 192_000
             or type(channels) is not int or channels not in (1, 2)):
         raise MediaError("invalid_args", "WAV 目标格式无效")
     _validate_timeout(timeout)
-    mode = backend()
     source = str(Path(src).absolute())
     target = Path(dst).absolute()
     try:
@@ -370,13 +231,11 @@ def to_wav(src: str | os.PathLike[str], dst: str | os.PathLike[str], *,
     except OSError as exc:
         raise MediaError("output_failed", "无法检查 WAV 输出目标") from exc
     staged = target.with_name(f".{target.name}.momo-stage-{uuid.uuid4().hex}.wav")
-    native_command = None
-    if mode != "ffmpeg":
-        native_command = _command("wav", "--input", source, "--output", str(staged),
-                                  "--rate", str(rate), "--channels", str(channels), "--bits", "16")
+    command = _command("wav", "--input", source, "--output", str(staged),
+                       "--rate", str(rate), "--channels", str(channels), "--bits", "16")
     deadline = time.monotonic() + timeout
 
-    def execute(command: list[str], native: bool) -> None:
+    def execute(command: list[str]) -> None:
         if cancel_requested():
             raise MediaError("cancelled", "媒体转码已取消")
         with tempfile.TemporaryFile() as err_file:
@@ -400,10 +259,7 @@ def to_wav(src: str | os.PathLike[str], dst: str | os.PathLike[str], *,
                 if proc.returncode:
                     err_file.seek(max(0, err_file.tell() - _MAX_ERROR_BYTES))
                     raw_error = err_file.read(_MAX_ERROR_BYTES)
-                    if native:
-                        raise decode_error(raw_error)
-                    detail = raw_error.decode("utf-8", "replace")[-4000:]
-                    raise MediaError("decode_failed", "外部 FFmpeg 转码失败", detail)
+                    raise decode_error(raw_error)
             finally:
                 if proc.poll() is None:
                     _terminate(proc)
@@ -412,22 +268,7 @@ def to_wav(src: str | os.PathLike[str], dst: str | os.PathLike[str], *,
                 proc.wait()
 
     try:
-        if mode == "ffmpeg":
-            command = [ffmpeg_path(), "-nostdin", "-hide_banner", "-loglevel", "error",
-                       "-y", "-i", source, "-map", "0:a:0", "-vn", "-ac", str(channels),
-                       "-ar", str(rate), "-c:a", "pcm_s16le", "-f", "wav", str(staged)]
-            execute(command, native=False)
-        else:
-            try:
-                execute(native_command, native=True)
-            except MediaError as error:
-                if mode != "auto" or error.code != "unsupported_format":
-                    raise
-                staged.unlink(missing_ok=True)
-                command = [ffmpeg_path(), "-nostdin", "-hide_banner", "-loglevel", "error",
-                           "-y", "-i", source, "-map", "0:a:0", "-vn", "-ac", str(channels),
-                           "-ar", str(rate), "-c:a", "pcm_s16le", "-f", "wav", str(staged)]
-                execute(command, native=False)
+        execute(command)
         if not staged.is_file():
             raise MediaError("output_failed", "媒体 helper 未生成 WAV")
         try:

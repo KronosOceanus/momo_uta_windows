@@ -1,7 +1,9 @@
 """service/jobs：vocals / match / rebuild 的统一任务入口。"""
 import threading
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from momo_player.core import jobs as JOBS
@@ -24,6 +26,29 @@ def wait(job_id, timeout=3):
 
 
 class TestJobService(unittest.TestCase):
+    def test_wave_request_uses_schema2_vocal_generation_file(self):
+        item = {"uid": "u-test", "file": "C:/library/song.wav"}
+        with tempfile.TemporaryDirectory() as tmp:
+            generation_stem = Path(tmp) / "vocals-0123456789abcdef.wav"
+            generation_stem.write_bytes(b"schema2 stem")
+            expected = object()
+            with patch.object(VOC, "cache_files", return_value={"vocals": generation_stem}), \
+                 patch.object(SJ.WAVE, "prepare", return_value=expected) as prepare:
+                result = SJ.wave_request(item, "vocals")
+        self.assertIs(result, expected)
+        prepare.assert_called_once_with(generation_stem, "vocals")
+
+    def test_wave_request_falls_back_to_mix_without_valid_vocal_stem(self):
+        item = {"uid": "u-test", "file": "C:/library/song.wav"}
+        expected = object()
+        for files in (None, {}, {"accompaniment": Path("C:/cache/accomp.wav")}):
+            with self.subTest(files=files), \
+                 patch.object(VOC, "cache_files", return_value=files), \
+                 patch.object(SJ.WAVE, "prepare", return_value=expected) as prepare:
+                result = SJ.wave_request(item, "vocals")
+            self.assertIs(result, expected)
+            prepare.assert_called_once_with(item["file"], "mix")
+
     def setUp(self):
         self.old = dict(CACHE)
         CACHE.clear()
@@ -34,6 +59,14 @@ class TestJobService(unittest.TestCase):
     def tearDown(self):
         CACHE.clear()
         CACHE.update(self.old)
+
+    def test_media_jobs_reject_legacy_backend_before_job_creation(self):
+        with patch.dict("os.environ", {"MOMO_MEDIA_BACKEND": "auto"}), \
+             patch.object(LIB, "resolve", side_effect=AssertionError("resolved before validation")):
+            for kind in ("vocals", "waveform"):
+                with self.subTest(kind=kind), self.assertRaisesRegex(
+                        ValueError, "only supports native; ffmpeg and auto are not supported"):
+                    SJ.start(kind, "u-test")
 
     def test_match_job(self):
         with patch.object(LYRICS, "lazy_match", return_value="ok") as lazy:

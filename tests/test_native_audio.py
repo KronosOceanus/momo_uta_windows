@@ -64,9 +64,22 @@ for line in sys.stdin:
 
     def test_native_audio_rejects_arbitrary_local_paths(self):
         with tempfile.NamedTemporaryFile(suffix=".wav") as f:
-            with self.assertRaises(KeyError):
+            with self.assertRaises(AUDIO.AUDIO_SOURCE.AudioSourceError):
                 AUDIO._resolve(f.name)
 
+
+    def test_native_load_resolves_accompaniment_through_shared_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            accompaniment = Path(tmp) / "accompaniment.wav"
+            accompaniment.write_bytes(b"wav")
+            with mock.patch.object(AUDIO.AUDIO_SOURCE.LIB, "resolve",
+                                   return_value={"file": "/private/mix.mp3"}), \
+                 mock.patch.object(AUDIO.AUDIO_SOURCE.VOC, "cache_files",
+                                   return_value={"accompaniment": accompaniment}):
+                self.assertEqual(
+                    AUDIO._resolve("/audio/song?source=accompaniment"), str(accompaniment))
+            with self.assertRaises(AUDIO.AUDIO_SOURCE.AudioSourceError):
+                AUDIO._resolve("/audio/song?source=mix&extra=1")
 
     def test_loop_forwards_lead_in_position(self):
         with mock.patch.object(AUDIO, "_cmd", return_value={"ok": True}) as cmd:
@@ -153,7 +166,7 @@ emit("event", load_id, event="error", cause_id=load_id, error="cannot read " + l
 reply(stop, load_id, state="paused")
 input()
 ''')
-        with mock.patch.object(AUDIO.LIB, "resolve", return_value={"file": "/private/track.wav"}):
+        with mock.patch.object(AUDIO.AUDIO_SOURCE.LIB, "resolve", return_value={"file": "/private/track.wav"}):
             loaded = AUDIO.action({"action": "load", "src": "/audio/song"})
         ipc = loaded["ipc"]
         self.assertEqual(ipc, {"v": 1, "epoch": ipc["epoch"], "seq": 2, "load_id": loaded["id"]})
@@ -181,7 +194,7 @@ reply(request(), ok=False, error="cannot open /private/track.wav")
 reply(request())
 input()
 ''')
-        with mock.patch.object(AUDIO.LIB, "resolve", return_value={"file": "/private/track.wav"}):
+        with mock.patch.object(AUDIO.AUDIO_SOURCE.LIB, "resolve", return_value={"file": "/private/track.wav"}):
             loaded = AUDIO.action({"action": "load", "src": "/audio/song"})["ipc"]
             with self.assertRaises(AUDIO.NativeAudioError) as cm:
                 AUDIO.action({"action": "load", "src": "/audio/other"})

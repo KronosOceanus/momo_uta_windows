@@ -368,6 +368,7 @@ class NativeAudioEngine {
   }
   get duration(){ return this._duration; }
   get readyState(){ return this._ready; }
+  get failed(){ return this._failed; }
   get syncWarning(){ return this._eventSyncWarning; }
   get paused(){ return !this._playing; }
   get ended(){ return this._ended; }
@@ -395,7 +396,18 @@ class NativeAudioEngine {
     this._muted=!!m;
     this._queue(()=>this._call('volume',{value:this._muted?0:this._volume})).catch(()=>{});
   }
+  applyVolume(value, muted){
+    const seq=this._srcSeq, url=this._url;
+    this._volume=Math.max(0,Math.min(1,+value||0));
+    this._muted=!!muted;
+    return this._queue(()=>{
+      if(seq!==this._srcSeq || url!==this._url) return null;
+      return this._call('volume',{value:this._muted?0:this._volume},
+        ()=>seq===this._srcSeq && url===this._url);
+    });
+  }
   get playbackRate(){ return this._rate; }
+  get key(){ return this._pitch/100; }
   set playbackRate(v){ this.setTransform(+v || 1, this._pitch / 100).catch(()=>{}); }
   get loop(){ return !!this._loop; }
   get loopStart(){ return this._loopStart; }
@@ -554,6 +566,32 @@ class NativeAudioEngine {
            (e)=>{ if(this._loading===p) this._loading=null;
                   if(!this._recoverable(e)) this._fatal(e); });
     return p;
+  }
+  async retry(){
+    const url=this._url;
+    if(!url) return false;
+    const seq=this._srcSeq, position=this._current;
+    const loopStart=this._loopStart, loopEnd=this._loopEnd;
+    const restoreLoop=this._loop && loopEnd>loopStart;
+    this._failed=false; this._recovering=false; this._recoverTries=0;
+    this.lastError=''; this._ready=0; this._loading=null; this._playing=false;
+    this._stopEventObserver();
+    const current=()=>seq===this._srcSeq && url===this._url;
+    try{
+      await this._queue(()=>current()?this._load(seq,url,false):null);
+      if(!current()) return false;
+      if(position>0) await this._queue(()=>current()
+        ? this._call('seek',{seconds:position},current) : null);
+      if(!current()) return false;
+      if(restoreLoop) await this._queue(()=>current()
+        ? this._call('loop',{start:loopStart,end:loopEnd,from:position},current) : null);
+      if(!current()) return false;
+      this._stale=false;
+      return this._ready>=1;
+    }catch(error){
+      if(current()) this._fatal(error);
+      return false;
+    }
   }
   async play(){
     const playSeq=++this._playSeq;

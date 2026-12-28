@@ -99,7 +99,7 @@ for line in sys.stdin:
     print(json.dumps(out), flush=True)
 ''', encoding="utf-8")
         with patch.object(AUDIO, "_helper_path", return_value=executable), \
-             patch.object(AUDIO.LIB, "resolve", return_value={"file": "/private/local-song.wav"}):
+             patch.object(AUDIO.AUDIO_SOURCE.LIB, "resolve", return_value={"file": "/private/local-song.wav"}):
             status, loaded = self.post({"action": "load", "src": "/audio/song"})
             self.assertEqual(status, 200, loaded)
             ipc = loaded["ipc"]

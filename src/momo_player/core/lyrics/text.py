@@ -11,8 +11,11 @@ from .normalize import normalize_name
 def _exclude_patterns() -> list[str]:
     try:
         path = curated_file("lyrics_exclude.json")
-        return [x.lower() for x in json.loads(path.read_text(encoding="utf-8")).get("patterns", [])]
-    except Exception:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        patterns = data.get("patterns", []) if isinstance(data, dict) else []
+        return [x.lower() for x in patterns if isinstance(x, str)] \
+            if isinstance(patterns, list) else []
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return []
 
 

@@ -21,6 +21,19 @@ export function createPlayerView({document, viewport, editorHasSelection, paintR
     const button=get('songloop');
     if(button) button.onclick=()=>cycle();
   }
+  function bindAccompaniment(toggle){
+    const button=get('accompaniment');
+    if(button) button.onclick=()=>toggle();
+  }
+  function syncAccompaniment({hasSong, intent=false, active=false, available, cache}){
+    const button=get('accompaniment'); if(!button) return;
+    const unavailable=!available && !active;
+    button.textContent=!hasSong?'伴奏：关':(unavailable?'伴奏：不可用':`伴奏：${intent?'开':'关'}`);
+    button.disabled=!hasSong || unavailable;
+    button.classList.toggle('on',!!intent && !unavailable);
+    button.title=cache==='pure'?'纯音乐没有可分离伴奏':'只播放伴奏';
+    button.setAttribute?.('aria-pressed',String(!!intent && !unavailable));
+  }
   function syncPlayMode(mode){
     const button=get('songloop');
     if(!button) return;
@@ -165,6 +178,7 @@ export function createPlayerView({document, viewport, editorHasSelection, paintR
 
   return {
     bindPlayMode, syncPlayMode, syncPlayControls, syncLoopBtn, syncBackPlaying, paintTitle, syncPlayBtn,
+    bindAccompaniment, syncAccompaniment,
     highlight, paintTransport, paintTicks, seekRatioAt, readRateInput, resetRateInput, setRateDisabled,
     paintSpeed, paintSpeedPicker, paintKey, openKeyPicker, openSpeedPicker, closeValueMenu,
   };

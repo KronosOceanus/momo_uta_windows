@@ -8,4 +8,6 @@ def audio_duration(path) -> float:
         f = File(str(path))
         return float(f.info.length) if f and f.info else 0.0
     except Exception:
+        # Mutagen backends raise format-specific exceptions; this helper's public
+        # contract is to return 0 for every unreadable/unsupported audio file.
         return 0.0

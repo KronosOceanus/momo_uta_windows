@@ -40,7 +40,7 @@ def _split_document(text: str) -> tuple[str, dict | None]:
             body = "\n".join(lines[:i])
             try:
                 tail = json.loads("\n".join(lines[i + 1:]) or "{}")
-            except Exception:
+            except json.JSONDecodeError:
                 tail = None
             return body, tail if isinstance(tail, dict) else None
     return text, None
@@ -229,6 +229,7 @@ def repair_tokens(row: dict) -> None:
         result = annotate_line_with_notes(text)
         segs = segs_of(result)
     except Exception:
+        # Token repair is optional; a failed annotator must not block lyric edits.
         return
     by_span = {(t.get("start"), t.get("end"), t.get("base")): t for t in old}
     out = []

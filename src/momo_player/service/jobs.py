@@ -11,6 +11,7 @@ from ..core import jobs as JOBS
 from ..core import library as LIB
 from ..core import vocals as VOC
 from ..core import waveform as WAVE
+from ..core.tools import selected_media_backend
 from ..core.lyrics import http as LYRIC_HTTP
 from ..core.lyrics.sources import netease, qq as QQ
 from . import lyrics as LYRICS
@@ -29,8 +30,9 @@ def wave_request(item: dict, source: str):
     if source not in ("mix", "vocals"):
         raise ValueError("无效的波形音源")
     if source == "vocals":
-        _, wav, _ = VOC.paths(item["uid"])
-        if wav.is_file():
+        files = VOC.cache_files(str(item["uid"]))
+        wav = files.get("vocals") if files else None
+        if wav is not None and wav.is_file():
             return WAVE.prepare(wav, "vocals")
     return WAVE.prepare(item["file"], "mix")
 
@@ -39,6 +41,8 @@ def start(kind: str, uid=None, *, duration=None, source=None, candidate_id=None,
     kind = str(kind or "")
     if kind not in KINDS:
         raise ValueError("未知任务类型：" + kind)
+    if kind in {"vocals", "waveform"}:
+        selected_media_backend()
 
     if kind == "rebuild":
         deadline = time.monotonic() + JOB["rebuild_timeout_s"]

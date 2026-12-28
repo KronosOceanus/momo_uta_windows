@@ -198,7 +198,7 @@ def is_no_lyric_document(text: str) -> bool:
         return False
     try:
         rows = parse_v2_rows(text)
-    except Exception:
+    except ValueError:
         return False
     return not any(row.get("kind") == "lyric"
                    and (row.get("text") or "").strip() for row in rows)
@@ -211,11 +211,11 @@ def _has_lyric_text(full: str, body: str, tail: dict | None) -> bool:
             return any(row.get("kind") == "lyric"
                        and (row.get("text") or "").strip()
                        for row in parse_v2_rows(full))
-        except Exception:
+        except ValueError:
             return False
     try:
         rows = parse_v2_rows(body)
-    except Exception:
+    except ValueError:
         return False
     return any(row.get("kind") == "lyric" and (row.get("text") or "").strip()
                for row in rows)
@@ -240,7 +240,7 @@ def store_index(uids=None) -> dict[str, bool]:
                     elif has_text:
                         out[u] = True
                     # 纯空文件（没有 NHLRC 结构）不写 key，让缓存继续可用。
-                except Exception:
+                except OSError:
                     out[u] = False
                 if out.get(u):
                     break
@@ -259,7 +259,7 @@ def store_index(uids=None) -> dict[str, bool]:
             elif has_text:
                 out[u] = True
             # 纯空文件（没有 NHLRC 结构）不写 key，让缓存继续可用。
-        except Exception:
+        except OSError:
             out.setdefault(u, False)
     return out
 
@@ -270,7 +270,7 @@ def _split_v2_tail(text: str) -> tuple[str, dict | None]:
         if line.strip().startswith(NHLRC_MARK):
             try:
                 return "\n".join(lines[:i]), json.loads("\n".join(lines[i + 1:]) or "{}")
-            except Exception:
+            except json.JSONDecodeError:
                 return "\n".join(lines[:i]), None
     return text, None
 
@@ -294,7 +294,7 @@ def load_rows(audio: str | Path, uid: str | None = None,
         if tail and tail.get("v") == 2:
             try:
                 rows = parse_v2_rows(full)
-            except Exception as e:
+            except ValueError as e:
                 # 坏 V2 不阻塞播放：按没有本地文档处理，回退缓存。
                 diag.log("lrc", f"nhlrc 解析失败，回退缓存：{sp}：{e}")
             else:
@@ -395,11 +395,11 @@ def backup_candidates(audio: str | Path, uid: str | None = None,
 def _backup_lines(text: str) -> int:
     try:
         rows = parse_v2_rows(text)
-    except Exception:
+    except ValueError:
         body, _tail = _split_nhlrc(text)
         try:
             rows = plain_lrc_rows(body, annotate=False)
-        except Exception:
+        except ValueError:
             return 0
         return sum(1 for r in rows
                    if r.get("kind") == "lyric" and (r.get("text") or "").strip())
@@ -450,6 +450,7 @@ def _annotate_missing_tokens(rows: list[dict]) -> None:
             segs = segs_of(result)
             row["tokens"] = tokens_with_spans(segs, new_token_ids(len(segs)), text)
         except Exception:
+            # Reading generation is optional; preserve the imported lyric text.
             continue
 
 

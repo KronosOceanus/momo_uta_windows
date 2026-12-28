@@ -54,7 +54,7 @@ class TestWindowsAudioPlayback(unittest.TestCase):
                 output.writeframes(frames)
 
             try:
-                with patch.object(audio.LIB, "resolve", return_value={"file": path}):
+                with patch.object(audio.AUDIO_SOURCE.LIB, "resolve", return_value={"file": path}):
                     loaded = audio.action({"action": "load", "src": "/audio/test-wav"})
                     self.assertTrue(loaded["engine"])
                     self.assertAlmostEqual(loaded["duration"], 5.0, places=2)
@@ -99,7 +99,7 @@ class TestWindowsAudioPlayback(unittest.TestCase):
                 output.writeframes(frames)
 
             try:
-                with patch.object(audio.LIB, "resolve", return_value={"file": path}):
+                with patch.object(audio.AUDIO_SOURCE.LIB, "resolve", return_value={"file": path}):
                     loaded = audio.action({"action": "load", "src": "/audio/loop-wav"})
                     transformed = audio.action({"action": "transform", "rate": 0.75, "key": -3})
                     self.assertEqual(transformed["rate"], 0.75)
@@ -125,6 +125,42 @@ class TestWindowsAudioPlayback(unittest.TestCase):
             finally:
                 audio._stop()
 
+    def test_44100_stereo_accompaniment_load_seek_loop_transform(self):
+        with tempfile.TemporaryDirectory(prefix="桃歌伴奏-") as directory:
+            path = os.path.join(directory, "accompaniment.wav")
+            rate = 44_100
+            with wave.open(path, "wb") as output:
+                output.setnchannels(2)
+                output.setsampwidth(2)
+                output.setframerate(rate)
+                frames = bytearray()
+                for index in range(rate * 4):
+                    sample = int(4000 * math.sin(2 * math.pi * 330 * index / rate))
+                    frames.extend(struct.pack("<hh", sample, sample))
+                output.writeframes(frames)
+            try:
+                with patch.object(audio.AUDIO_SOURCE.LIB, "resolve",
+                                  return_value={"file": "/private/mix.mp3"}), \
+                     patch.object(audio.AUDIO_SOURCE.VOC, "cache_files",
+                                  return_value={"accompaniment": path}):
+                    loaded = audio.action({
+                        "action": "load",
+                        "src": "/audio/accompaniment-smoke?source=accompaniment"})
+                    self.assertTrue(loaded["engine"])
+                    self.assertAlmostEqual(loaded["duration"], 4.0, places=2)
+                    seeked = audio.action({"action": "seek", "seconds": 1.0})
+                    self.assertAlmostEqual(seeked["current"], 1.0, delta=0.02)
+                    transformed = audio.action({"action": "transform", "rate": 0.75, "key": 3})
+                    self.assertEqual(transformed["rate"], 0.75)
+                    self.assertEqual(transformed["pitch"], 300.0)
+                    looped = audio.action({"action": "loop", "start": 0.5, "end": 1.5,
+                                           "from": 1.0})
+                    self.assertTrue(looped["loop"])
+                    cleared = audio.action({"action": "clear_loop"})
+                    self.assertFalse(cleared["loop"])
+            finally:
+                audio._stop()
+
     def test_flac_duration_and_seek_bounds_use_decoded_frames(self):
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
@@ -137,7 +173,7 @@ class TestWindowsAudioPlayback(unittest.TestCase):
                 capture_output=True, text=True, check=False)
             self.assertEqual(generated.returncode, 0, generated.stderr)
             try:
-                with patch.object(audio.LIB, "resolve", return_value={"file": path}):
+                with patch.object(audio.AUDIO_SOURCE.LIB, "resolve", return_value={"file": path}):
                     loaded = audio.action({"action": "load", "src": "/audio/flac-test"})
                     self.assertTrue(loaded["engine"])
                     self.assertAlmostEqual(loaded["duration"], 2.7, delta=2 / 44100)
@@ -172,7 +208,7 @@ class TestWindowsAudioPlayback(unittest.TestCase):
                         [ffmpeg, "-y", "-v", "error", "-i", source, "-c:a", codec, path],
                         capture_output=True, text=True, check=False)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    with patch.object(audio.LIB, "resolve", return_value={"file": path}):
+                    with patch.object(audio.AUDIO_SOURCE.LIB, "resolve", return_value={"file": path}):
                         loaded = audio.action({"action": "load", "src": "/audio/ffmpeg-test"})
                         self.assertTrue(loaded["engine"])
                         self.assertGreater(loaded["duration"], 1.9)
@@ -184,7 +220,7 @@ class TestWindowsAudioPlayback(unittest.TestCase):
                      "sine=frequency=440:sample_rate=48000:duration=600", "-c:a", "aac", long_path],
                     capture_output=True, text=True, check=False)
                 self.assertEqual(generated.returncode, 0, generated.stderr)
-                with patch.object(audio.LIB, "resolve", return_value={"file": long_path}):
+                with patch.object(audio.AUDIO_SOURCE.LIB, "resolve", return_value={"file": long_path}):
                     started = time.monotonic()
                     loaded = audio.action({"action": "load", "src": "/audio/long-stream"})
                     self.assertLess(time.monotonic() - started, 2.0)

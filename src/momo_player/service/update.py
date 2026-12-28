@@ -9,8 +9,11 @@ from urllib.error import HTTPError, URLError
 
 from momo_player.version import __version__
 
-_API = "https://api.github.com/repos/KronosOceanus/momo_uta/releases/latest"
-_RELEASE = "https://github.com/KronosOceanus/momo_uta/releases/"
+RELEASE_REPO = "KronosOceanus/momo_uta_windows"
+RELEASE_PATH = f"/{RELEASE_REPO}/releases/"
+_API = f"https://api.github.com/repos/{RELEASE_REPO}/releases/latest"
+_RELEASE = f"https://github.com{RELEASE_PATH}"
+_WINDOWS_TAG = re.compile(r"v([0-9]+\.[0-9]+\.[0-9]+)-win", re.ASCII)
 _MAX_BODY = 1_000_000
 _CACHE_TTL = 300.0
 _CACHE: dict[str, object] = {"at": 0.0, "data": None}
@@ -18,6 +21,11 @@ _CACHE: dict[str, object] = {"at": 0.0, "data": None}
 
 class UpdateError(Exception):
     """Update metadata could not be fetched or parsed."""
+
+
+def release_url(tag: str) -> str | None:
+    """Return the canonical Windows release URL for a supported tag."""
+    return _RELEASE + "tag/" + tag if _WINDOWS_TAG.fullmatch(tag) else None
 
 
 def _version_parts(value: str) -> tuple[int, ...] | None:
@@ -71,14 +79,10 @@ def check_update(*, force: bool = False) -> dict:
     try:
         data = _request()
         tag = data.get("tag_name")
-        if not isinstance(tag, str) or not tag.startswith("v"):
-            raise UpdateError("更新信息格式异常")
-        latest = tag[1:]
-        if _version_parts(latest) is None:
-            raise UpdateError("更新信息格式异常")
-        url = data.get("html_url")
-        if not isinstance(url, str) or not url.startswith(_RELEASE):
-            url = _RELEASE + "tag/" + tag
+        url = release_url(tag) if isinstance(tag, str) else None
+        if url is None:
+            raise UpdateError("Windows 发布版本号格式异常")
+        latest = tag[1:-4]
         notes = data.get("body")
         notes = notes[:6000] if isinstance(notes, str) else ""
         result = {

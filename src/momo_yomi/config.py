@@ -7,6 +7,7 @@ A 类设计常量不放这里 —— 它们在 thresholds.py，改完必须重�
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 from datetime import datetime
@@ -54,7 +55,7 @@ def read_local_config(path: str | Path | None = None, *, strict: bool = False) -
         return {}
     try:
         raw = p.read_text(encoding="utf-8")
-    except Exception as e:
+    except (OSError, UnicodeDecodeError) as e:
         LOCAL_CONFIG_WARNING = f"配置文件无法读取：{e}"
         if strict:
             raise ConfigFileError(LOCAL_CONFIG_WARNING) from e
@@ -64,7 +65,7 @@ def read_local_config(path: str | Path | None = None, *, strict: bool = False) -
         if not isinstance(data, dict):
             raise ValueError("顶层必须是对象")
         _validate_local(data)
-    except Exception as e:
+    except (json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError) as e:
         bad = _backup_bad(p)
         if bad:
             LOCAL_CONFIG_WARNING = f"配置文件损坏，已备份为 {bad}，当前使用默认配置"
@@ -80,7 +81,7 @@ def read_local_config(path: str | Path | None = None, *, strict: bool = False) -
 def _load(path: Path) -> dict:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {}
 
 
@@ -115,6 +116,13 @@ _MIN_VALUES = {
 
 def _validate_value(path: str, value, default) -> None:
     """只校验已知键的结构；未知键保留，避免把用户扩展当成损坏。"""
+    if path in {"vocals.queue_timeout_s", "vocals.run_timeout_s"}:
+        try:
+            finite = math.isfinite(value)
+        except (TypeError, OverflowError):
+            finite = False
+        if not finite:
+            raise ValueError(f"{path} 必须是有限数字")
     if path in _MIN_VALUES and isinstance(value, (int, float)) and not isinstance(value, bool):
         if value < _MIN_VALUES[path]:
             raise ValueError(f"{path} 不能小于 {_MIN_VALUES[path]}")

@@ -183,7 +183,7 @@ def occ_reading(feat) -> str:
     """读音：Sudachi 的 reading_form 就是出现形读音，直接转平假名。"""
     try:
         return kata_to_hira(str(feat[6] or ""))
-    except Exception:
+    except (IndexError, TypeError, KeyError, AttributeError):
         return ""
 
 
@@ -379,7 +379,7 @@ def annotate_token(w, line: str = "", start: int = -1) -> list[dict]:
 
     try:
         reading = occ_reading(feat) or str(feat[6] or "")
-    except Exception:
+    except (IndexError, TypeError, KeyError, AttributeError):
         reading = ""
     reading_hira = kata_to_hira(reading) if reading and reading != "*" else ""
 
@@ -393,7 +393,7 @@ def annotate_token(w, line: str = "", start: int = -1) -> list[dict]:
     if pieces is None:
         try:
             alt = kata_to_hira(str(feat[9] or ""))
-        except Exception:
+        except (IndexError, TypeError, KeyError, AttributeError):
             alt = ""
         if alt and alt != reading_hira:
             pieces = split_pieces(surface, alt)

@@ -121,6 +121,66 @@ test('native audio emits error for a missing helper', async () => {
   assert.equal(engine.lastError, 'helper missing');
 });
 
+test('native audio retries the same failed URL and stays paused at its confirmed position', async () => {
+  let loads=0,loadId=0;
+  const calls=[];
+  const {engine}=await makeNativeEngine(async (_path,opts)=>{
+    const body=JSON.parse(opts.body); calls.push(body);
+    if(body.action==='load'){
+      loads++;
+      if(loads===1) return {ok:false,json:async()=>({ok:false,error:'first load failed',kind:'helper_missing'})};
+      loadId++;
+    }
+    const seq=calls.length;
+    return {ok:true,json:async()=>({ok:true,ipc:{v:1,epoch:'e1',seq,load_id:loadId},
+      state:'paused',current:body.action==='seek'?body.seconds:0,duration:12,ended:false})};
+  });
+  engine.src='/audio/retry';
+  await engine.preload().catch(()=>{});
+  engine._current=4;
+  assert.equal(engine._failed,true);
+  assert.equal(await engine.retry(),true,engine.lastError);
+  assert.equal(engine.src,'/audio/retry');
+  assert.equal(engine.lastError,'');
+  assert.equal(engine.paused,true);
+  assert.deepEqual(calls.map(call=>call.action),['load','load','seek']);
+  assert.equal(calls[1].src,'/audio/retry');
+  assert.equal(calls[2].seconds,4);
+});
+
+test('native audio retry failure remains failed and a changed source supersedes retry', async () => {
+  const {engine}=await makeNativeEngine(async()=>({ok:false,
+    json:async()=>({ok:false,error:'helper missing',kind:'helper_missing'})}));
+  engine.src='/audio/retry';
+  await engine.preload().catch(()=>{});
+  assert.equal(await engine.retry(),false);
+  assert.equal(engine._failed,true);
+  engine.src='/audio/new';
+  assert.equal(engine._failed,false);
+});
+
+test('a source change during same-URL retry invalidates its late load completion', async () => {
+  let loads=0,release;
+  const {engine}=await makeNativeEngine(async (_path,opts)=>{
+    const body=JSON.parse(opts.body);
+    if(body.action==='load' && ++loads===1)
+      return {ok:false,json:async()=>({ok:false,error:'first load failed',kind:'helper_missing'})};
+    if(body.action==='load' && loads===2)
+      await new Promise(resolve=>{release=resolve;});
+    return {ok:true,json:async()=>({ok:true,ipc:{v:1,epoch:'e1',seq:loads+1,load_id:loads},
+      state:'paused',current:0,duration:8,ended:false})};
+  });
+  engine.src='/audio/retry';
+  await engine.preload().catch(()=>{});
+  const retrying=engine.retry();
+  await new Promise(resolve=>setImmediate(resolve));
+  engine.src='/audio/new';
+  release();
+  assert.equal(await retrying,false);
+  assert.equal(engine.src,'/audio/new');
+  assert.equal(engine._failed,false);
+});
+
 test('native audio recovers once by reloading, seeking, and resuming', async () => {
   const {engine, calls} = await makeNativeEngine();
   engine.src = '/audio/A';

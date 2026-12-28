@@ -1,14 +1,25 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('thin','full')]
-    [string] $Variant = 'thin',
+    [ValidateSet('full')]
+    [string] $Variant = 'full',
     [switch] $Clean,
-    [switch] $SkipNative
+    [switch] $SkipNative,
+    [switch] $AllowDirty
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Set-Location $Root
+$GitCommit = (& git rev-parse --verify HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or $GitCommit -notmatch '^[0-9a-fA-F]{40}$') {
+    throw 'Unable to resolve the full Git commit for this build.'
+}
+$GitStatusLines = @(& git status --porcelain=v1 --untracked-files=all)
+if ($LASTEXITCODE -ne 0) { throw 'Unable to inspect Git worktree status.' }
+$BuildTreeClean = $GitStatusLines.Count -eq 0
+if (-not $BuildTreeClean -and -not $AllowDirty) {
+    throw 'Refusing release build from a dirty worktree. Commit/stash changes or pass -AllowDirty for a local non-release build.'
+}
 $Python = Join-Path $Root '.venv\Scripts\python.exe'
 if (Test-Path -LiteralPath $Python) {
     $Python = (Resolve-Path $Python).Path
@@ -55,8 +66,7 @@ VSVersionInfo(
 "@
 Set-Content -LiteralPath $VersionFile -Value $VersionResource -Encoding utf8
 
-if ($Variant -eq 'full') {
-    $FullDependencyCheck = @'
+$FullDependencyCheck = @'
 from importlib.metadata import version
 import numpy, torch, torchaudio
 assert numpy.__version__ == '1.26.4', numpy.__version__
@@ -66,9 +76,8 @@ assert version('demucs') == '4.1.0', version('demucs')
 assert not torch.cuda.is_available()
 print(f'numpy={numpy.__version__} torch={torch.__version__} torchaudio={torchaudio.__version__} demucs={version("demucs")}')
 '@
-    $FullDependencyCheck | & $Python -
-    if ($LASTEXITCODE -ne 0) { throw 'Full build requires torch/torchaudio 2.7.1+cpu and demucs 4.1.0.' }
-}
+$FullDependencyCheck | & $Python -
+if ($LASTEXITCODE -ne 0) { throw 'Full build requires torch/torchaudio 2.7.1+cpu and demucs 4.1.0.' }
 
 $CMakeBuild = Join-Path $Root 'build\momo-audio-win-release'
 if (-not $SkipNative) {
@@ -151,11 +160,13 @@ $Meta = [ordered]@{
     architecture = 'x64'
     media_backend = 'Media Foundation'
     bundled_ffmpeg = $false
-    torch = if ($Variant -eq 'full') { $TorchVersion } else { $null }
-    torchaudio = if ($Variant -eq 'full') { $TorchVersion } else { $null }
-    demucs = if ($Variant -eq 'full') { $DemucsVersion } else { $null }
-    numpy = if ($Variant -eq 'full') { $NumpyVersion } else { $null }
-    build_commit = (git rev-parse --short HEAD)
+    torch = $TorchVersion
+    torchaudio = $TorchVersion
+    demucs = $DemucsVersion
+    numpy = $NumpyVersion
+    build_commit = $GitCommit
+    build_tree_clean = $BuildTreeClean
+    build_dirty = -not $BuildTreeClean
 }
 $Meta | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $AppDir 'BUILD-INFO.json') -Encoding utf8
 
@@ -173,7 +184,8 @@ $Versions = @(
     'Momo uta Windows x64 build'
     "version: $Version"
     "variant: $Variant"
-    "commit: $(git rev-parse --short HEAD)"
+    "commit: $GitCommit"
+    "tree: $(if ($BuildTreeClean) { 'clean' } else { 'dirty' })"
     "date: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
     "archive: $($ArchiveHash)  $(Split-Path $Archive -Leaf)"
 ) -join [Environment]::NewLine

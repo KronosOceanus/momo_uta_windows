@@ -21,6 +21,7 @@ from . import jobs as JOBS
 from . import library_index as LI
 from . import lrc_files as LRC
 from . import playlists as PL
+from . import safe_paths as PATHS
 from .lyrics import automatic, document, normalize
 
 MUSIC = Path.home() / "Music" / "网易云音乐"
@@ -150,7 +151,7 @@ def load_imports() -> list[dict]:
     """读导入历史；坏行丢弃，不因为一行坏数据丢掉全部。"""
     try:
         raw = json.loads(IMPORTS.read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return []
     if not isinstance(raw, list):
         return []
@@ -661,7 +662,7 @@ def _scan_and_commit(folder, changes, *, checkpoint, begin_commit, publish=False
 
     for root in ([folder] if folder else music_dirs()):
         paths = []
-        for p in root.rglob("*"):
+        for p in PATHS.iter_tree(root):
             check()
             paths.append(p)
         for p in sorted(paths):

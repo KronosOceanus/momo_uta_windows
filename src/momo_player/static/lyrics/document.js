@@ -10,9 +10,10 @@ function readonlyCopy(value){
 export function createLyricsDocument({
   api, jobs = {}, dispatch, loadRequest, isLoadCurrent, invalidateWaveRequest,
   switchViewedSong, isLoadTransitioning = () => false, syncLyricMark, syncModes, clearWaveform, markViewing, showVocals,
+  vocalsStatusToken = () => undefined,
   syncBackPlaying, paintTicks, renderLrcTable, render, showPendingSong, clearLyrics, showOffset,
   clearMenus, lockRematch, showRematchCandidates, busy, done, flash, viewedDuration,
-  refreshLibrary,
+  refreshLibrary, refreshPlayingTimeline = () => {},
 }, view = {}){
   // A fixture can supply the backing state directly. Production callers use the selectors and commands.
   Object.assign(view, {song:null, lines:[], credits:[], current:-1, mode:'normal', offset:0, noMatch:new Set()});
@@ -58,6 +59,7 @@ export function createLyricsDocument({
   function setOffset(offset){
     view.offset = offset;
     if(view.song) view.song.offset = offset;
+    if(view.song) refreshPlayingTimeline({uid:view.song.uid});
   }
   function setVersion(version){ if(view.song && version) view.song.version = version; }
 
@@ -108,6 +110,7 @@ export function createLyricsDocument({
   }
 
   async function loadDocument(ref, nextMode, request, onCommit){
+    const vocalsToken = typeof vocalsStatusToken === 'function' ? vocalsStatusToken(String(ref)) : undefined;
     dispatch({type:'LOAD_START', idx:ref, request});
     syncModes();
     let data;
@@ -143,13 +146,14 @@ export function createLyricsDocument({
       showOffset(view.offset);
       clearWaveform();
       markViewing();
-      showVocals(song());
+      showVocals(song(), vocalsToken);
       syncBackPlaying();
       paintTicks();
       syncModes();
       showPendingSong(song());
       clearLyrics();
       onCommit(song(), changedSong);
+      refreshPlayingTimeline({uid:data.uid});
       if(knownNoMatch){                             // 已确认没歌词：不再重跑匹配
         syncModes();
         return true;
@@ -198,7 +202,8 @@ export function createLyricsDocument({
     paintTicks();
     if(view.mode==='lrc') renderLrcTable();
     onCommit(song(), changedSong);
-    showVocals(song());
+    refreshPlayingTimeline({uid:data.uid});
+    showVocals(song(), vocalsToken);
     if(view.mode!=='lrc') clearWaveform();
     return true;
   }

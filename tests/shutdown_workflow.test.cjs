@@ -12,25 +12,27 @@ async function createSaveWorkflow(ports = {}) {
   });
 }
 
-test('shutdown awaits audio stop acknowledgement after saving', async () => {
+test('shutdown flushes the LRC draft before saving open state', async () => {
   const calls = [];
-  let resolveStop;
   const workflows = await createSaveWorkflow({
+    viewMode: () => 'lrc',
+    flushDraft: async () => { calls.push('flush'); return true; },
     saveOpen: async () => { calls.push('save'); },
-    stopPlayback: () => { calls.push('stop'); return new Promise(resolve => { resolveStop = resolve; }); },
   });
-  const pending = workflows.prepareShutdown();
-  await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(calls, ['save', 'stop']);
-  let settled = false;
-  pending.then(() => { settled = true; });
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(settled, false);
-  resolveStop();
-  assert.equal(await pending, true);
+  assert.equal(await workflows.prepareShutdown(), true);
+  assert.deepEqual(calls, ['flush', 'save']);
 });
 
-test('shutdown refuses to close when audio stop is not acknowledged', async () => {
-  const workflows = await createSaveWorkflow({stopPlayback: async () => { throw new Error('helper did not stop'); }});
-  assert.equal(await workflows.prepareShutdown(), false);
+test('shutdown refuses to close when the draft flush fails or data stays dirty', async () => {
+  let saves = 0;
+  const failedFlush = await createSaveWorkflow({
+    viewMode: () => 'lrc', flushDraft: async () => false, saveOpen: async () => { saves++; },
+  });
+  assert.equal(await failedFlush.prepareShutdown(), false);
+
+  const dirty = await createSaveWorkflow({
+    isDirty: () => true, saveOpen: async () => { saves++; },
+  });
+  assert.equal(await dirty.prepareShutdown(), false);
+  assert.equal(saves, 0);
 });

@@ -63,7 +63,7 @@
     "ratio_min": 0.05,
     "abs_threshold": 200,
     "floor_mult": 3,
-    "max_bytes": 2147483648,
+    "max_bytes": 8589934592,
     "queue_timeout_s": 600,
     "run_timeout_s": 600
   },

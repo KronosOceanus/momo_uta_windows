@@ -61,13 +61,22 @@ class TestWindowsRealDemucsWithoutFfmpeg(unittest.TestCase):
                      patch.object(vocals, "CACHE", self.model_cache):
                     result = vocals._separate("real-demucs-offline-smoke", str(self.source))
                 self.assertTrue(result["has_vocals"], result)
-                published = root / "vocals" / "real-demucs-offline-smoke" / "vocals.wav"
-                metadata = root / "vocals" / "real-demucs-offline-smoke" / "meta.json"
+                directory = root / "vocals" / "real-demucs-offline-smoke"
+                generation = result["cache_generation"]
+                published = directory / f"vocals-{generation}.wav"
+                accompaniment = directory / f"accompaniment-{generation}.wav"
+                metadata = directory / "meta.json"
                 self.assertTrue(published.is_file())
+                self.assertTrue(accompaniment.is_file())
                 self.assertTrue(metadata.is_file())
                 with wave.open(str(published), "rb") as out:
                     self.assertEqual(out.getframerate(), vocals.SAMPLE_RATE)
                     self.assertEqual(out.getnchannels(), 1)
+                    self.assertEqual(out.getsampwidth(), 2)
+                    self.assertGreater(out.getnframes(), 0)
+                with wave.open(str(accompaniment), "rb") as out:
+                    self.assertEqual(out.getframerate(), 44_100)
+                    self.assertEqual(out.getnchannels(), 2)
                     self.assertEqual(out.getsampwidth(), 2)
                     self.assertGreater(out.getnframes(), 0)
                 self.assertFalse(list((root / "tmp" / "vocals").glob("*")))

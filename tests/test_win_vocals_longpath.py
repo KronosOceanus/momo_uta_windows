@@ -30,11 +30,12 @@ class TestWindowsVocalsLongPath(unittest.TestCase):
                 output = Path(command[command.index("-o") + 1])
                 vocals_path = output / "htdemucs" / vocals.MODEL / "demucs-input" / "vocals.wav"
                 vocals_path.parent.mkdir(parents=True)
-                vocals_path.write_bytes(b"separated")
+                vocals_path.write_bytes(b"separated vocals")
+                vocals_path.with_name("no_vocals.wav").write_bytes(b"separated accompaniment" * 4)
                 return subprocess.CompletedProcess(command, 0, b"", b"")
 
             def fake_to_wav(_src, dst, **_kwargs):
-                Path(dst).write_bytes(b"converted")
+                Path(dst).write_bytes(b"converted" * 10)
 
             with patch.object(vocals, "VOCALS", vocal_root), \
                  patch.object(vocals, "TMP_ROOT", temp_root), \
@@ -43,13 +44,13 @@ class TestWindowsVocalsLongPath(unittest.TestCase):
                  patch.object(vocals.MEDIA, "probe", return_value={
                      "duration": 1.0, "sampleRate": 44_100.0, "channels": 2}), \
                  patch.object(vocals.MEDIA, "to_wav", side_effect=fake_to_wav), \
-                 patch.object(vocals, "_run_process", side_effect=run), \
+                                   patch.object(vocals, "_run_process", side_effect=run), \
                  patch.object(vocals, "analyze", return_value={
                      "duration": 1.0, "ratio": 0.5, "floor": 0.0, "threshold": 0.1,
                  }):
                 result = vocals._separate("a" * 32, str(audio))
 
-            output_wav = vocal_root / ("a" * 32) / "vocals.wav"
+            output_wav = vocal_root / ("a" * 32) / f"vocals-{result['cache_generation']}.wav"
             meta = vocal_root / ("a" * 32) / "meta.json"
             self.assertTrue(result["has_vocals"])
             self.assertTrue(output_wav.is_file())

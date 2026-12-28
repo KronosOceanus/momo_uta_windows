@@ -245,6 +245,71 @@ class TestPlayerHttp(unittest.TestCase):
             self.assertEqual(r.headers.get("Cache-Control"), "no-store")
             self.assertEqual(r.headers.get("Accept-Ranges"), "bytes")
 
+    def test_audio_mix_source_default_and_explicit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = Path(tmp) / "original.wav"
+            original.write_bytes(b"original-mix")
+            CACHE["0"]["file"] = str(original)
+            for suffix in ("", "?source=mix"):
+                with self.subTest(suffix=suffix):
+                    response = self.get("/audio/" + CACHE_ITEM["uid"] + suffix)
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(response.read(), b"original-mix")
+
+    def test_audio_accompaniment_source_preserves_range(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = Path(tmp) / "fake.mp3"
+            accompaniment = Path(tmp) / "accompaniment.wav"
+            original.write_bytes(b"original-mix")
+            accompaniment.write_bytes(b"abcdefghij")
+            CACHE["0"]["file"] = str(original)
+            with patch.object(ROUTES.SVC_AUDIO_SOURCE.VOC, "cache_files",
+                              return_value={"accompaniment": accompaniment}):
+                request = urllib.request.Request(
+                    self.url("/audio/" + CACHE_ITEM["uid"] + "?source=accompaniment"),
+                    headers=self.auth_headers({"Range": "bytes=2-5"}))
+                response = urllib.request.urlopen(request)
+                head_request = urllib.request.Request(
+                    self.url("/audio/" + CACHE_ITEM["uid"] + "?source=accompaniment"),
+                    method="HEAD", headers=self.auth_headers())
+                head_response = urllib.request.urlopen(head_request)
+            self.assertEqual(response.status, 206)
+            self.assertEqual(response.read(), b"cdef")
+            self.assertEqual(response.headers.get("Content-Type"), "audio/wav")
+            self.assertEqual(response.headers.get("Content-Range"), "bytes 2-5/10")
+            self.assertEqual(head_response.status, 200)
+            self.assertEqual(head_response.headers.get("Content-Type"), "audio/wav")
+            self.assertEqual(head_response.headers.get("Content-Length"), "10")
+            self.assertEqual(head_response.read(), b"")
+
+    def test_audio_source_query_rejects_malformed_values(self):
+        for query in ("source=", "source=unknown", "source=mix&source=mix",
+                      "source=mix&extra=1", "source", "source=accompaniment&"):
+            with self.subTest(query=query), self.assertRaises(urllib.error.HTTPError) as error:
+                self.get("/audio/" + CACHE_ITEM["uid"] + "?" + query)
+            self.assertEqual(error.exception.code, 400)
+
+    def test_native_audio_missing_sources_are_404_and_invalid_query_is_400(self):
+        base = "/audio/" + CACHE_ITEM["uid"]
+        cases = (("/audio/nonexistent-native-uid", 404, "歌曲已不可用"),
+                 (base + "?source=accompaniment", 404, "伴奏缓存不可用"),
+                 (base + "?source=mix&source=mix", 400, "音频 source 参数无效"))
+        with patch.object(ROUTES.SVC_AUDIO_SOURCE.VOC, "cache_files", return_value=None), \
+             patch.object(ROUTES.SVC_AUDIO, "_cmd") as command:
+            for src, status, message in cases:
+                with self.subTest(src=src), self.assertRaises(urllib.error.HTTPError) as cm:
+                    self.post("/api/native_audio", {"action": "load", "src": src})
+                with cm.exception as response:
+                    self.assertEqual(response.code, status)
+                    self.assertEqual(json.load(response), {"ok": False, "error": message})
+            command.assert_not_called()
+
+    def test_audio_accompaniment_unavailable_is_404(self):
+        with patch.object(ROUTES.SVC_AUDIO_SOURCE.VOC, "cache_files", return_value=None):
+            with self.assertRaises(urllib.error.HTTPError) as error:
+                self.get("/audio/" + CACHE_ITEM["uid"] + "?source=accompaniment")
+        self.assertEqual(error.exception.code, 404)
+
     def test_query_token_is_not_accepted(self):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             urllib.request.urlopen(self.url("/api/library?token=" + ROUTES.TOKEN))
@@ -519,6 +584,22 @@ class TestPlayerHttp(unittest.TestCase):
             urllib.request.urlopen(req)
         self.assertEqual(ctx.exception.code, 400)
 
+    def test_invalid_utf8_json_is_400(self):
+        req = urllib.request.Request(self.url("/api/line"), data=b'{"text":"\xff"}',
+                                     headers=self.auth_headers({"Content-Type": "application/json"}))
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(req)
+        self.assertEqual(ctx.exception.code, 400)
+
+    def test_unexpected_json_decoder_exception_uses_post_500_boundary(self):
+        req = urllib.request.Request(self.url("/api/line"), data=b"{}",
+                                     headers=self.auth_headers({"Content-Type": "application/json"}))
+        with patch.object(ROUTES.json, "loads", side_effect=RuntimeError("decoder bug")):
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req)
+        self.assertEqual(ctx.exception.code, 500)
+        self.assertEqual(json.loads(ctx.exception.read())["error"], "内部错误")
+
     def test_audio_open_failure_is_404_not_stream_500(self):
         with patch("builtins.open", side_effect=OSError("gone")):
             with self.assertRaises(urllib.error.HTTPError) as cm:
@@ -534,10 +615,12 @@ class TestSongPayloadVocals(unittest.TestCase):
                 "artist": "", "stem": "x - x"}
         for state in ("none", "queued", "running", "done", "failed"):
             with patch.object(SVC.VOC, "status",
-                              return_value={"state": state, "has_vocals": state == "done"}), \
+                              return_value={"state": state, "has_vocals": state == "done",
+                                            "has_accompaniment": state == "done"}), \
                  patch.object(AUDIO, "audio_duration", return_value=60):
                 base = SVC._payload_base(item, "0", "u0", {})
             self.assertEqual(base["vocals"]["state"], state)
+            self.assertEqual(base["vocals"]["has_accompaniment"], state == "done")
 
 
 class TestLrcNestedTypes(unittest.TestCase):

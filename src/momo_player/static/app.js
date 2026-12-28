@@ -28,6 +28,19 @@ const playerConfig = config.player || {};
 const settings = playerConfig.ui || {};
 const token = window.__MOMO_TOKEN || '';
 const viewport = () => ({width: window.innerWidth, height: window.innerHeight});
+const DEFAULT_VOCALS_WAIT_TIMEOUT_MS = (600 + 600 + 5) * 1000;
+const MAX_TIMER_MS = 0x7fffffff;
+function positiveConfigSeconds(value, fallback){
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+function vocalsWaitTimeoutMs(vocalsConfig = {}){
+  const queue = positiveConfigSeconds(vocalsConfig.queue_timeout_s, 600);
+  const run = positiveConfigSeconds(vocalsConfig.run_timeout_s, 600);
+  const seconds = queue + run + 5;
+  if(!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_VOCALS_WAIT_TIMEOUT_MS;
+  return Math.min(seconds, MAX_TIMER_MS / 1000) * 1000;
+}
 const {session, dispatch, snapshot, isMatching} = createViewState();
 const ui = createUi({getToken: () => token, toastMs: settings.toast_ms});
 const audio = createNativeAudio({authHeaders: ui.authHeaders});
@@ -68,15 +81,14 @@ const libraryView = createLibraryView({
 const vocals = createVocals({
   autoStart: config.vocals?.auto_start,
   modelPrefetch: config.vocals?.model_prefetch,
-  waitTimeoutMs: (Number(config.vocals?.queue_timeout_s ?? 600)
-    + Number(config.vocals?.run_timeout_s ?? 600) + 5) * 1000,
-  viewedSong: () => lyrics.song(), viewMode: () => lyrics.mode(),
+  waitTimeoutMs: vocalsWaitTimeoutMs(config.vocals),
+  viewedSong: () => lyrics.song(),
   librarySongTitle(uid) {
     const song = library.findSong(uid);
     return song?.title || song?.orig;
   },
-  api, waitJob: (...args) => lyrics.waitJob(...args), loadWave: force => waveform.load(force),
-  refreshSong: uid => api('/api/song/'+encodeURIComponent(uid)), done: ui.done,
+  api, waitJob: (...args) => lyrics.waitJob(...args),
+  refreshSong: uid => api('/api/song/'+encodeURIComponent(uid)), done: ui.done, reportClientError,
 });
 const lyrics = createLyricsDocument({
   api, jobs: config.jobs, dispatch,
@@ -94,6 +106,8 @@ const lyrics = createLyricsDocument({
   showRematchCandidates: (...args) => reader.showRematchCandidates(...args),
   busy: ui.busy, done: ui.done, flash: ui.flash,
   viewedDuration: uid => String(player.playingUid()) === String(uid) ? controller.duration() : 0,
+  refreshPlayingTimeline: (...args) => player.refreshPlayingTimeline(...args),
+  vocalsStatusToken: uid => vocals.vocals.statusToken(uid),
   refreshLibrary: library.refresh,
 });
 const reader = createReader({
@@ -123,14 +137,11 @@ const waveform = createWaveform({
     waveSource: uid => vocals.vocals.hasAudio(uid) ? 'vocals' : 'mix',
     offset: lyrics.offset,
     activeRowTime: () => (lyrics.mode() === 'lrc' ? editor.selectedRow() : lyrics.lines()[lyrics.current()])?.t,
-    *rowTimes() {
-      for (const row of lyrics.mode() === 'lrc' ? editor.rowsForTimeline() : lyrics.lines()) yield row?.t;
-    },
     navItems: () => player.navItems(),
     selectRow: i => lyrics.mode() === 'lrc' ? editor.selectRow(i) : player.highlight(i),
   },
   playback: {isSelfPlaying: () => player.isSelfPlaying(), currentSongTime: controller.currentSongTime,
-    duration: controller.duration, seekSong: controller.seekSong},
+    duration: controller.duration, seekPlayback: time => player.seekPlayback(time)},
   offset: {
     canEdit: () => lyrics.mode() === 'lrc' && !editor.isLocked(),
     set: lyrics.setOffset, syncModes: () => editor.syncModes(),
@@ -154,8 +165,10 @@ const editor = createEditorView({
   viewOffset: lyrics.offset, viewMatching: isMatching, session,
   undoSteps: () => settings.undo_steps, autosaveMs: () => settings.autosave_ms,
   api, done: ui.done, flash: ui.flash, busy: ui.busy, clearToast: ui.clearToast, uiConfirm: ui.uiConfirm,
+  refreshPlayingTimeline: (...args) => player.refreshPlayingTimeline(...args),
   clearMenus: reader.clearMenus, cancelRematch: lyrics.cancelRematch, rematchLocked: ui.isBusy,
   isLoadTransitioning: () => viewWorkflows.isLoadTransitioning(),
+  applyOffset: (...args) => waveform.applyOffset(...args),
   setMode: lyrics.setMode, setOffset: lyrics.setOffset,
   lineT: row => player.lineT(row), idxAt: time => player.idxAt(time), highlight: i => player.highlight(i),
   currentSongTime: controller.currentSongTime, isSelfPlaying: () => player.isSelfPlaying(),
@@ -163,7 +176,7 @@ const editor = createEditorView({
   waveform: {clearMark: waveform.clearMark, hasData: waveform.hasData, setPosition: waveform.setPosition, mark: waveform.mark},
   paintTicks: () => player.paintTicks(), measureCanvas: waveform.measureCanvas,
   syncWaveLabels: waveform.syncWaveLabels, syncFollow: waveform.syncFollow,
-  loadWave: waveform.load, drawWave: waveform.draw, startVocals: vocals.startVocals,
+  syncWaveSource: waveform.syncSource, drawWave: waveform.draw, startVocals: vocals.startVocals,
   load: (...args) => viewWorkflows.switchViewedSong(...args), doEdit: reader.doEdit,
   saveLrc: (...args) => editorSession.saveLrc(...args), flushLrc: () => editorSession.flushLrc(),
   resolveLrcConflict: () => editorSession.resolveLrcConflict(),
@@ -185,6 +198,19 @@ const player = createPlayer({
   loadSong: (...args) => viewWorkflows.switchViewedSong(...args),
   api, done: ui.done, flash: ui.flash, reportClientError, playerConfig,
 });
+player.setAccompanimentPort({
+  getState: vocals.accompanimentState,
+  refreshState: vocals.refreshAccompanimentState,
+  request: vocals.requestAccompaniment,
+  retryModelProbe: vocals.retryModelProbe,
+});
+vocals.setPlaybackHooks({
+  stateChanged: uid => {
+    player.onAccompanimentStateChanged(uid);
+    if(lyrics.mode()==='lrc') waveform.syncSource?.();
+  },
+  playingUid: player.playingUid,
+});
 const transport = createTransportEvents({
   audio, controller, player, viewedSong: lyrics.song, readerLines: lyrics.lines,
   viewMode: lyrics.mode, currentLine: lyrics.current, resetReaderScroll: reader.resetScroll,
@@ -194,6 +220,7 @@ const transport = createTransportEvents({
 const viewWorkflows = createViewWorkflows({
   session, viewMode: lyrics.mode, viewedSong: lyrics.song, isReplacing: editor.isReplacing,
   beforeLeave: editor.beforeLeave, finishLeave: editor.finishLeave, selectedEditorLid: editor.selectedLid,
+   beforeViewChange: () => player.refreshPlayingTimeline({reconcile:false}),
   clearToast: ui.clearToast, loadDocument: lyrics.loadDocument, playingUid: player.playingUid,
   loadSource: player.loadSource, playFromStart: player.playFromStart, resetReaderScroll: reader.resetScroll,
   syncReaderToPlayback: () => {
@@ -258,6 +285,7 @@ function boot() {
   start('transport.controls', transport.bindTransport);
   start('transport.rate', transport.initRate);
   start('playback.mode', player.bindPlayMode);
+  start('playback.accompaniment', player.bindAccompaniment);
   start('transport.events', transport.bindEvents);
   start('playback.lifecycle', () => mountPlaybackLifecycle({audio, playback: controller, documentTarget: document, windowTarget: window}));
   start('library.view', libraryView.mount);
@@ -272,11 +300,12 @@ function boot() {
     drawWave: waveform.draw, paintTicks: player.paintTicks, paintTransport: player.paintTransport,
   }));
   start('shortcuts', () => mountShortcuts({
-    playingUid: player.playingUid, speedValues: SPEED_VALUES, currentSongTime: controller.currentSongTime,
-    duration: controller.duration, seekSong: controller.seekSong, viewMode: lyrics.mode, editorLocked: editor.isLocked,
+    playingUid: player.playingUid, speedValues: SPEED_VALUES, seekBy: player.seekBy,
+    viewMode: lyrics.mode, editorLocked: editor.isLocked,
     saveDraft: editorSession.saveLrc, persistLyrics: lyrics.persistCurrentLyrics, selectAll: editor.selectAll,
     redo: editor.redo, undo: editor.undo, stepSong: player.stepSong, togglePlayPause: player.togglePlayPause,
-    toggleMuted: controller.toggleMuted, paintTransport: player.paintTransport, key: player.key,
+    toggleMuted: controller.toggleMuted, toggleAccompaniment: player.toggleAccompaniment,
+    paintTransport: player.paintTransport, key: player.key,
     applyKey: player.applyKey, addRow: editor.addRow, deleteRows: editor.delRows,
   }));
   host.bind({
@@ -289,7 +318,7 @@ function boot() {
     viewLines: player.viewLines, isMetaLine: player.isMetaLine, lineT: player.lineT, idxAt: player.idxAt,
     readerLineTime: i => lyrics.lines()[i]?.t, loopRow: () => player.loopEnabled() ? player.loopRow() : -1,
     load: uid => viewWorkflows.switchViewedSong(uid), currentSongTime: controller.currentSongTime,
-    seek: controller.seekSong, play: controller.play, pause: controller.pause,
+    seek: time => player.seekPlayback(time), play: controller.play, pause: controller.pause,
   }));
 }
 boot();

@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""Windows x64 onedir build; MOMO_VARIANT=thin for the first release line."""
+"""Windows x64 full onedir build; only MOMO_VARIANT=full is supported."""
 import os
 import re
 from importlib.metadata import distributions
@@ -10,8 +10,8 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 ROOT = Path(SPECPATH).resolve().parent
 VERSION = re.search(r'^version = "([^\"]+)"', (ROOT / "pyproject.toml").read_text("utf-8"),
                     re.M).group(1)
-VARIANT = os.environ.get("MOMO_VARIANT", "thin")
-assert VARIANT in ("thin", "full"), VARIANT
+VARIANT = os.environ.get("MOMO_VARIANT", "full")
+assert VARIANT == "full", VARIANT
 NAME = f"momo-uta-{VARIANT}"
 
 # Keep data paths relative to the frozen bundle so momo_yomi.paths.BUNDLE works.
@@ -24,6 +24,7 @@ datas = [
     (str(ROOT / "data" / "curated" / "counters.json"), "data/curated"),
     (str(ROOT / "data" / "corpus" / "ndl_reading_stats.json"), "data/corpus"),
     (str(ROOT / "src" / "momo_player" / "static"), "momo_player/static"),
+    (str(ROOT / "src" / "momo_uta_app" / "demo_driver.js"), "momo_uta_app"),
     (str(ROOT / "assets" / "momo-uta-logo.png"), "assets"),
     (str(ROOT / "LICENSE"), "."),
     (str(ROOT / "THIRD_PARTY_NOTICES.md"), "."),
@@ -36,7 +37,8 @@ datas += collect_data_files("PIL")
 
 excludes = ["tkinter", "pytest", "IPython", "AppKit", "Foundation", "PyObjCTools",
             "webview.platforms.cocoa", "webview.platforms.gtk", "webview.platforms.qt",
-            "webview.platforms.android", "torchvision", "functorch", "triton"]
+            "webview.platforms.android", "torchvision", "functorch", "triton",
+            "torchaudio.lib._torchaudio_ffmpeg", "torchaudio.lib.libtorchaudio_ffmpeg"]
 hiddenimports = [
     "webview.platforms.edgechromium",
     "webview.platforms.winforms",
@@ -51,15 +53,12 @@ hiddenimports = [
     "momo_player.core.vocals",
 ]
 binaries = []
-if VARIANT == "thin":
-    excludes += ["torch", "torchaudio", "demucs"]
-else:
-    import torch
-    torch_lib = Path(torch.__file__).resolve().parent / "lib"
-    binaries += [(str(path), "torch/lib") for path in torch_lib.glob("*.dll")]
-    datas += collect_data_files("demucs")
-    hiddenimports += ["torch", "torchaudio", "numpy"]
-    hiddenimports += collect_submodules("demucs")
+import torch
+torch_lib = Path(torch.__file__).resolve().parent / "lib"
+binaries += [(str(path), "torch/lib") for path in torch_lib.glob("*.dll")]
+datas += collect_data_files("demucs")
+hiddenimports += ["torch", "torchaudio", "numpy"]
+hiddenimports += collect_submodules("demucs")
 
 for dist in distributions():
     dist_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", dist.metadata.get("Name", "unknown"))

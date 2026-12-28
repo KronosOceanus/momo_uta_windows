@@ -1,5 +1,0 @@
-#!/bin/sh
-# PyInstaller runs under Rosetta when building x86_64 on Apple Silicon.
-# The arm64 Command Line Tools only expose an arm64 xcrun/lipo; run lipo
-# natively so it can still thin/slice x86_64 binaries.
-exec arch -arm64 /usr/bin/lipo "$@"

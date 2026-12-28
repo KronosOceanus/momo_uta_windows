@@ -1,18 +1,20 @@
 # 方案 01：Windows 原生媒体后端（W-01 / W-02 / W-03 / W-05）
 
+> 状态说明（2026-12-26）：本文是 W-01～W-05 在 1.6.x 阶段的方案与验收记录。文中出现的 `thin` 变体、`MOMO_MEDIA_BACKEND=auto|ffmpeg`、`MOMO_FFMPEG` 已在当前 1.7.0 工作树移除；当前状态见 [Windows 待办](../windows-todo.md) 与 [1.7.4 对照清单](../1.7.4/windows-todo.md)。
+
 > 对应 TODO：W-01、W-02、W-03、W-05
 > 参考：`momo_uta/docs/implementation/原生媒体解码方案A-2026-12-09.md`、`原生媒体解码方案B-2026-12-09.md`，以及 macOS v1.6.19 的 `native/momo-media/main.swift`、`core/media.py`、`docs/reference/media.md`
 > 只移植**一次性 helper 接口、进程/错误语义与验收方法**；Windows 实现改用 Media Foundation，miniaudio 当前只承担 PCM 重采样/声道转换（解码 fallback 尚未实现）。
 
 ## 1. 为什么做
 
-Windows 旧版 `thin` / `full` 曾携带 Gyan FFmpeg 9.1 essentials，实际构建材料未完成复核，因此作为本次移除随包 FFmpeg 的动因。当前构建已改用 Media Foundation 原生 helper，Windows 变体不再下载或携带 FFmpeg。显式外部 FFmpeg 仅在用户设置 `MOMO_FFMPEG` 且 backend 为 `auto` / `ffmpeg` 时可用；这不替代法律审查，也不意味着应用或其他依赖的所有许可问题自动消失。
+Windows 旧版 `thin` / `full` 曾携带 Gyan FFmpeg 9.1 essentials，实际构建材料未完成复核，因此作为本次移除随包 FFmpeg 的动因。当前构建使用 Media Foundation 原生 helper，Windows 变体不下载、不携带也不支持配置外部 FFmpeg fallback；这不替代法律审查，也不意味着应用或其他依赖的所有许可问题自动消失。
 
 macOS 1.6.19 的工程解法是不再随包 FFmpeg，媒体处理改由系统原生 helper 承担。Windows Media Foundation 承担解码主路径，miniaudio 用于 PCM 重采样/声道转换；将来若接入 miniaudio decoder，也须作为独立经过格式夹具验证的能力。Windows Media Foundation 的格式覆盖仍受 OS build、媒体组件与 codec/profile 影响；下文格式为验证目标，不是对所有系统/文件的无条件支持承诺。
 
 | 位置 | 当前状态 |
 |---|---|
-| `src/momo_player/core/waveform.py` | 通过 `MEDIA.start_pcm` 调用 native helper；auto 预检只对明确 `unsupported_format` 使用显式外部 FFmpeg |
+| `src/momo_player/core/waveform.py` | 通过 `MEDIA.start_pcm` 调用 native helper；非 native backend 配置立即拒绝 |
 | `src/momo_player/core/vocals.py` | 通过 `MEDIA.probe` / `MEDIA.to_wav` 处理输入输出；Demucs 命令保持独立 |
 | `native/momo-audio-win/main.cpp` | 播放解码与时长探测由 Media Foundation `IMFSourceReader` 进程内完成 |
 | `packaging/build.ps1` | 构建并复制 native helpers；不下载/复制 FFmpeg |
@@ -24,7 +26,7 @@ macOS 1.6.19 的工程解法是不再随包 FFmpeg，媒体处理改由系统原
 ```text
 · 波形 / Demucs 输入输出 / 播放解码 / 时长 probe 全部走 Windows 原生解码
 · thin、full 都不随包任何 FFmpeg 二进制（ffmpeg.exe / ffprobe.exe / 相关 DLL）
-· 原生不支持的格式：明确报错；只有用户显式配置 MOMO_FFMPEG 且后端为 auto 才回退
+· 原生不支持的格式：明确报错；Windows 不提供外部 FFmpeg fallback
 · 既有 v1 音频事件协议、播放时间基准、缓存/取消/超时语义一律不变
 ```
 
@@ -85,15 +87,14 @@ probe：{"duration": 秒, "sampleRate": float, "channels": int}
 ```text
 MediaError(code, message, diagnostic)
 media_path() -> str | None
-backend() -> native | auto | ffmpeg（默认 native）
-ffmpeg_path() -> 仅显式 MOMO_FFMPEG 的 bundle 外绝对可执行文件
+backend() -> native（唯一支持值；auto / ffmpeg 配置报错）
 start_pcm(path, rate) -> Popen
 probe(src, timeout=10, cancel_requested=...) -> ProbeResult
 to_wav(src, dst, rate=44100, channels=2, ...)
 to_mono_16k(src, dst, ...)
 ```
 
-`auto` 的 streaming path 先跑轻量 native probe，以便在输出 PCM 前识别 `unsupported_format`；此后若 native PCM 解码阶段出现其他错误，不会偷偷切换后端。路径解析不查询 PATH，不接受相对路径、包内路径或无效 backend 值。
+媒体 helper 只使用打包路径或开发构建产物；媒体任务在提交 job 前拒绝非 native backend。
 
 查找顺序（Windows）：
 
@@ -103,27 +104,22 @@ to_mono_16k(src, dst, ...)
 未找到 → MediaError("media_missing")
 ```
 
-### 4.4 后端选择（W-05）
+### 4.4 后端选择（W-05 / W-23）
 
 ```text
-MOMO_MEDIA_BACKEND=native  严格原生，发行默认
-MOMO_MEDIA_BACKEND=auto    原生 unsupported_format 时，允许回退到显式 MOMO_FFMPEG
-MOMO_MEDIA_BACKEND=ffmpeg  本地对照/回滚用
+MOMO_MEDIA_BACKEND=native  唯一支持值
+MOMO_MEDIA_BACKEND=auto    拒绝，报错：MOMO_MEDIA_BACKEND only supports native; ffmpeg and auto are not supported
+MOMO_MEDIA_BACKEND=ffmpeg 拒绝，报错同上
 ```
 
-MOMO_MEDIA_BACKEND 作用于 `core/media.py` 的 `probe`、PCM streaming（waveform）和 WAV 转换（vocals 等）；独立 `momo-audio.exe` 播放器仍固定使用 Media Foundation，不由该环境变量切换。
-
-`auto` 的边界（与 macOS media contract 对齐，Windows 实现独立）：
+`MOMO_MEDIA_BACKEND` 作用于 `core/media.py` 的 `probe`、PCM streaming（waveform）和 WAV 转换（vocals 等）；`service/jobs.py` 在创建 waveform/vocals job 前先检查 backend，非法设置不会创建任务或写入缓存。独立 `momo-audio.exe` 播放器固定使用 Media Foundation。
 
 ```text
-· 只在原生明确返回 unsupported_format 时回退
-· 只使用显式 MOMO_FFMPEG 指向的 bundle 外绝对路径
-· 不接受 PATH 自动搜索、相对路径、包内路径
-· 取消、超时、无音轨、权限/磁盘错误、输入变化、helper 缺失均不回退
-· 损坏/截断文件与不确定的 Media Foundation 错误统一 `decode_failed`；不得把任意 MF HRESULT 都映射成 `unsupported_format`
-· 仅在有证据确认容器/codec 不受支持时，才可发出 `unsupported_format` 并允许 `auto` 一次性尝试用户配置的外部工具
-· probe 是预检/诊断，不等价于实际完整解码；input WAV 与输出 WAV 仅在成功后原子发布
-· wav 流式读取 PCM，stderr 与 stdout 不得相互阻塞；关闭/取消/超时时完整回收 helper
+· 不识别 MOMO_FFMPEG，也不从 PATH 搜索 FFmpeg
+· native helper 缺失、解码失败或格式不支持均明确报错
+· 取消、超时、无音轨、权限/磁盘错误、输入变化均保持原生错误语义
+· probe 是预检/诊断，不等价于实际完整解码；输出 WAV 仅在成功后原子发布
+· PCM 流式读取时 stderr 与 stdout 不得相互阻塞；关闭/取消/超时时完整回收 helper
 ```
 
 
@@ -158,25 +154,25 @@ W-03 已接入构建与 release gate：`packaging/build.ps1` 不再下载/校验
 
 ### 4.9 CI
 
-Windows workflow 已移除 FFmpeg archive cache，并在 thin/full jobs 中固定 `MOMO_MEDIA_BACKEND=native`、清空 `MOMO_FFMPEG`。仍需实际干净 runner 构建结果与包内/ZIP gate 通过记录；格式 fixtures 如需压缩编码，FFmpeg 只作为测试机生成工具而不进入 app。
+Windows workflow 已移除 FFmpeg archive cache；full job 仅固定 `MOMO_MEDIA_BACKEND=native`，不再设置 `MOMO_FFMPEG`。仍需实际干净 runner 构建结果与包内/ZIP gate 通过记录；格式 fixtures 如需压缩编码，FFmpeg 只作为测试机生成工具而不进入 app。
 
 ## 5. 涉及文件
 
 | 文件 | 当前状态 | 动作/后续工作 |
 |---|---|---|
 | `native/momo-media-win/`（新） | 已新增 | C++17 / CMake；实现 `pcm`、`wav`、`probe`；本机常见格式矩阵已测；FLAC 时长以 STREAMINFO 快速计算、未知样本数回退及 1 小时性能回归均通过 |
-| `src/momo_player/core/media.py`（新） | native/auto/ffmpeg backend 选择与安全 external fallback 已实现 |
+| `src/momo_player/core/media.py`（新） | native-only；legacy auto/ffmpeg mode 拒绝，外部 FFmpeg 解析与 fallback 已删除 |
 | `src/momo_player/core/waveform.py` | 已改接 | 通过 `MEDIA.start_pcm` 解码；cache/并发/取消/超时/输入版本校验保持 |
 | `src/momo_player/core/vocals.py` | 已改接媒体段 | probe、标准 WAV 输入和单声道输出用 MEDIA；Demucs 命令/任务队列保留 |
 | `native/momo-audio-win/main.cpp` | 已改 | `MfPcmStream` 进程内 MF 解码；移除 FFmpeg 子进程及 miniaudio decoder 分支，v1 协议与错误字符串不变 |
-| `src/momo_player/core/tools.py` | 已改 | Demucs 工具解析保留；FFmpeg 仅经严格显式 MOMO_FFMPEG bundle 外路径解析 |
+| `src/momo_player/core/tools.py` | 已改 | native-only backend 校验；检查 `momo-media` 与 Demucs |
 | `native/momo-audio-win/CMakeLists.txt` | 已改 | 增加 helper target、Media Foundation link libraries、manifest 与可覆盖隔离构建输出目录 |
 | `packaging/build.ps1` | 已改 | 构建并复制 `momo-media.exe`；不下载/打包 FFmpeg |
 | `scripts/check_release_windows.py` | 已改 | 校验 helper PE/manifest、静态资源/元数据，并拒绝 package tree/ZIP 内 FFmpeg payload |
-| `THIRD_PARTY_NOTICES.md` / `packaging/README-Windows.txt` | 已改 | Windows no-bundled-FFmpeg 与可选 external fallback 说明 |
+| `THIRD_PARTY_NOTICES.md` / `packaging/README-Windows.txt` | 已改 | Windows 不随包也不支持外部 FFmpeg；native-only 说明 |
 | `.github/workflows/windows.yml` | 已改 | 无 FFmpeg archive cache；thin/full jobs 以 native backend、空 MOMO_FFMPEG 运行 |
 | `tests/test_media.py`（新） | 已新增 | facade 单测与 PCM WAV native integration 已通过 |
-| `tests/test_media_backend.py` / `tests/test_release_windows.py` | 已新增 | 覆盖显式 external backend 边界、unsupported-only fallback、大小写/嵌套/ZIP FFmpeg denylist |
+| `tests/test_media_backend.py` / `tests/test_release_windows.py` | 覆盖 native-only backend 拒绝、helper 检查与包内 FFmpeg denylist |
 | `tests/test_waveform_cache.py` / `tests/test_win_waveform.py` | 已更新 | facade subprocess 生命周期与真实 Windows waveform 集成已通过 |
 | `tests/test_vocals.py` | 已更新 | 覆盖 helper cancel/timeout 映射及 job 临时清理；任务队列、提交锁用例继续通过 |
 | `tests/test_win_vocals_longpath.py` | 已更新 | 验证转用标准 WAV 的 Demucs 路径仍可处理长用户路径 |

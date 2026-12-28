@@ -18,11 +18,10 @@ import uuid
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
 from ..core import diag
-from ..core import library as LIB
 from ..core.platform_win import console as WIN_CONSOLE
+from . import audio_source as AUDIO_SOURCE
 
 _LOCK = threading.RLock()
 _SEQ = 0
@@ -473,16 +472,8 @@ def _cmd(payload: dict) -> dict:
 
 
 def _resolve(src: str) -> str:
-    """只接受 /audio/<uid>；不把任意路径暴露给前端。"""
-    src = str(src or "")
-    if src.startswith("/audio/"):
-        u = urlsplit(src)
-        uid = unquote(u.path[len("/audio/"):])
-        item = LIB.resolve(uid)
-        if not item:
-            raise KeyError("歌曲已不可用")
-        return str(item["file"])
-    raise KeyError("原生音频只接受 /audio/<uid> 地址")
+    """Only resolve constrained /audio URLs; never expose arbitrary paths."""
+    return AUDIO_SOURCE.resolve_audio_url(str(src or ""))
 
 
 def action(req: dict) -> dict:

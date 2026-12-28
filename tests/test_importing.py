@@ -26,6 +26,41 @@ class TestImportPreferNhlrc(unittest.TestCase):
             self.assertEqual(unique, [])
             self.assertEqual(conflicts, [(first, second)])
 
+    def test_public_import_reports_case_canonical_collision_without_overwriting_authority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            first = root / "artist-a" / "Song.mp3"
+            second = root / "artist-b" / "song.mp3"
+            first.parent.mkdir()
+            second.parent.mkdir()
+            first.write_bytes(b"first")
+            second.write_bytes(b"second")
+            lrc = first.with_suffix(".lrc")
+            lrc.write_text("[00:05.00]replacement\n[00:10.00]second\n[00:15.00]third\n",
+                           encoding="utf-8")
+            old_text = "[00:05.00]existing\n[00:10.00]second\n[00:15.00]third\n"
+            canonical = importing._canonical
+            collision_paths = {first.resolve(), second.resolve()}
+
+            def collision_key(value):
+                path = Path(value)
+                if path.resolve() in collision_paths:
+                    return "case-insensitive-audio-collision"
+                return canonical(value)
+
+            with patch.object(LRF, "LYRICS", root / "lyrics"):
+                self.assertTrue(LRF.import_text(first, old_text)["ok"])
+                store = LRF.store_path(first)
+                before = store.read_bytes()
+                with patch.object(importing, "_canonical", side_effect=collision_key):
+                    result = importing.import_paths(
+                        [str(first), str(second), str(lrc)], with_lrc=True)
+                self.assertEqual(store.read_bytes(), before)
+
+            self.assertEqual(result["failed_count"], 1)
+            self.assertIn("路径大小写冲突", result["failed"][0]["error"])
+            self.assertEqual(result["added"], [])
+
     def test_bom_lrc_import_and_reserved_device_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -190,6 +225,25 @@ class TestImportFailure(unittest.TestCase):
                 self.assertEqual(store.read_bytes(), before)
             self.assertEqual(result["failed_count"], 1)
             self.assertNotIn(str(audio), result["pending"])
+
+    def test_malformed_utf8_candidate_does_not_overwrite_existing_lyrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            audio = root / "Artist - Song.mp3"
+            audio.write_bytes(b"audio")
+            lrc = root / "Artist - Song.lrc"
+            lrc.write_bytes(
+                b"[00:05.00]new\xff\n[00:10.00]second\n[00:15.00]third\n")
+            old_text = "[00:05.00]existing\n[00:10.00]second\n[00:15.00]third\n"
+            with patch.object(LRF, "LYRICS", root / "lyrics"):
+                self.assertTrue(LRF.import_text(audio, old_text)["ok"])
+                store = LRF.store_path(audio)
+                before = store.read_bytes()
+                result = importing.import_paths([str(audio), str(lrc)], with_lrc=True)
+                self.assertEqual(store.read_bytes(), before)
+            self.assertEqual(result["failed_count"], 1)
+            self.assertNotIn(str(audio), result["pending"])
+            self.assertIn("codec", result["failed"][0]["error"])
 
     def test_write_failure_with_existing_lyrics_does_not_mark_pending(self):
         with tempfile.TemporaryDirectory() as tmp:

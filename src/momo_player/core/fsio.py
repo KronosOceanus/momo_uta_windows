@@ -35,7 +35,7 @@ _handles: dict[str, object] = {}
 def read_json(path: str | Path, default=None):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
-    except Exception:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return default
 
 

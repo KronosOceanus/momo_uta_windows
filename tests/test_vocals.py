@@ -1,5 +1,6 @@
 """人声分离：VAD 统计与缓存路径（不跑 demucs 本体）。"""
 import array
+import json
 import math
 import sys
 import tempfile
@@ -48,10 +49,23 @@ class TestVocalStats(unittest.TestCase):
             with patch.object(vocals, "VOCALS", Path(tmp)):
                 uid = "abc123"
                 self.assertEqual(vocals.status(uid)["state"], "none")
-                d, wav, meta = vocals.paths(uid)
+                generation = "0123456789abcdef01234567"
+                d, _legacy_wav, meta = vocals.paths(uid)
                 d.mkdir(parents=True)
-                wav.write_bytes(b"")
-                meta.write_text('{"has_vocals": true, "ratio": 0.4, "duration": 10}')
+                vocals_wav = d / f"vocals-{generation}.wav"
+                accompaniment_wav = d / f"accompaniment-{generation}.wav"
+                vocals_wav.write_bytes(b"vocals")
+                accompaniment_wav.write_bytes(b"accompaniment")
+                meta.write_text(json.dumps({
+                    "schema": 2, "cache_generation": generation,
+                    "model": vocals.MODEL, "has_vocals": True,
+                    "has_accompaniment": True,
+                    "files": {"vocals": vocals_wav.name,
+                              "accompaniment": accompaniment_wav.name},
+                    "accompaniment": {"format": "wav", "sample_rate": 44100,
+                                      "channels": 2},
+                    "ratio": 0.4, "duration": 10,
+                }), encoding="utf-8")
                 st = vocals.status(uid)
                 self.assertEqual(st["state"], "done")
                 self.assertTrue(st["has_vocals"])
@@ -200,13 +214,17 @@ class TestVocalTimeout(unittest.TestCase):
                 self.assertEqual(Path(cmd[-1]).name, "demucs-input.wav")
                 out = Path(cmd[cmd.index("-o") + 1]) / "model" / "song"
                 out.mkdir(parents=True)
-                (out / "vocals.wav").write_bytes(b"raw")
+                (out / "vocals.wav").write_bytes(b"raw vocals" * 10)
+                (out / "no_vocals.wav").write_bytes(b"raw accompaniment" * 10)
                 return type("Result", (), {"returncode": 0, "stdout": "", "stderr": ""})()
 
             def fake_to_wav(src, dst, **kwargs):
-                Path(dst).write_bytes(b"converted")
+                Path(dst).write_bytes(b"converted" * 10)
+
             begin_commit = Mock(side_effect=vocals_mod.Cancelled("job cancel requested"))
             ticket = vocals_mod.Ticket("commit-rejected", begin_commit=begin_commit)
+            source = root / "source.wav"
+            source.write_bytes(b"input")
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
                  patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
                  patch.object(vocals_mod, "installed", return_value=True), \
@@ -214,16 +232,16 @@ class TestVocalTimeout(unittest.TestCase):
                  patch.object(vocals_mod.MEDIA, "probe", return_value={
                      "duration": 1.0, "sampleRate": 44_100.0, "channels": 2}), \
                  patch.object(vocals_mod.MEDIA, "to_wav", side_effect=fake_to_wav) as to_wav, \
-                 patch.object(vocals_mod, "_run_process", side_effect=fake_run), \
+                                   patch.object(vocals_mod, "_run_process", side_effect=fake_run), \
                  patch.object(vocals_mod, "analyze", return_value={
                      "duration": 1, "ratio": 1, "floor": 0, "threshold": 0
                  }):
                 with self.assertRaises(vocals_mod.Cancelled):
-                    vocals_mod._separate("commit-rejected", "audio", ticket=ticket)
+                    vocals_mod._separate("commit-rejected", str(source), ticket=ticket)
             begin_commit.assert_called_once_with()
             self.assertEqual(to_wav.call_count, 2)
             self.assertFalse((root / "vocals" / "commit-rejected" / "meta.json").exists())
-            self.assertFalse((root / "vocals" / "commit-rejected" / "vocals.wav").exists())
+            self.assertFalse(list((root / "vocals" / "commit-rejected").glob("*-*.wav")))
 
     def test_queue_timeout_has_stable_code(self):
         import threading
@@ -250,6 +268,8 @@ class TestVocalTimeout(unittest.TestCase):
     def test_demucs_timeout_kills_and_cleans_tmp(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            source = root / "a.mp3"
+            source.write_bytes(b"input")
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
                  patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
                  patch.object(vocals_mod, "installed", return_value=True), \
@@ -260,26 +280,30 @@ class TestVocalTimeout(unittest.TestCase):
                  patch.object(vocals_mod, "_run_process",
                               side_effect=RuntimeError("人声分离执行超时")):
                 with self.assertRaises(RuntimeError) as cm:
-                    vocals_mod._separate("uid-timeout", str(root / "a.mp3"))
+                    vocals_mod._separate("uid-timeout", str(source))
             self.assertIn("超时", str(cm.exception))
             self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
 
     def test_media_probe_timeout_maps_to_separation_timeout_and_cleans_tmp(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            source = root / "input.wav"
+            source.write_bytes(b"input")
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
                  patch.object(vocals_mod, "TMP_ROOT", root / "tmp" / "vocals"), \
                  patch.object(vocals_mod, "installed", return_value=True), \
                  patch.object(vocals_mod.MEDIA, "probe",
                               side_effect=vocals_mod.MEDIA.MediaError("timeout", "probe timed out")):
                 with self.assertRaises(vocals_mod.SeparationTimeout) as caught:
-                    vocals_mod._separate("probe-timeout", str(root / "input.wav"))
+                    vocals_mod._separate("probe-timeout", str(source))
             self.assertEqual(caught.exception.code, "timeout")
             self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
 
     def test_media_cancel_maps_to_cancelled_and_cleans_tmp(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            source = root / "input.wav"
+            source.write_bytes(b"input")
             ticket = vocals_mod.Ticket("probe-cancel")
             ticket._cancel.set()
             with patch.object(vocals_mod, "VOCALS", root / "vocals"), \
@@ -288,7 +312,7 @@ class TestVocalTimeout(unittest.TestCase):
                  patch.object(vocals_mod.MEDIA, "probe",
                               side_effect=vocals_mod.MEDIA.MediaError("cancelled")):
                 with self.assertRaises(vocals_mod.Cancelled):
-                    vocals_mod._separate("probe-cancel", str(root / "input.wav"), ticket=ticket)
+                    vocals_mod._separate("probe-cancel", str(source), ticket=ticket)
             self.assertEqual(list((root / "tmp" / "vocals").glob("*")), [])
 
     @unittest.skipUnless(sys.platform == "darwin", "POSIX process-group test; Windows Job Object/tree behavior is covered by tests/test_win_console.py")
